@@ -87,4 +87,8 @@ app.listen(PORT, async () => {
   } catch (err) {
     logger.error('Initial NSE Cache Priming failed:', err.message);
   }
+
+  // Start automated nightly background scheduler (12:00 AM - 04:00 AM IST)
+  const nightlyScheduler = require('./services/nightlyScheduler');
+  nightlyScheduler.start();
 });

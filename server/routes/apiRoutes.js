@@ -19,6 +19,9 @@ const refreshLimiter = rateLimit({
   }
 });
 
+// Health check route - unthrottled for monitoring & keepalive (UptimeRobot, AWS ALB)
+router.get('/health', fundController.getHealth);
+
 // General API rate limiter (max 500 requests per 15 minutes)
 const apiLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
@@ -32,7 +35,6 @@ router.get('/funds', fundController.getFunds);
 router.post('/funds/batch', fundController.getBatchFunds);
 router.get('/funds/:id', fundController.getFundById);
 router.get('/categories', fundController.getCategories);
-router.get('/health', fundController.getHealth);
 router.post('/refresh', refreshLimiter, fundController.refreshData);
 
 // SIP Calculator Routes
