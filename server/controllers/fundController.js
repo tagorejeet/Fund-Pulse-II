@@ -53,6 +53,7 @@ const getFunds = async (req, res) => {
         customDaysList: result.customDaysList,
         categories,
         debtSubCategories: result.debtSubCategories || amfiService.getDebtSubCategories(),
+        hybridSubCategories: result.hybridSubCategories || amfiService.getHybridSubCategories(),
         reportDate: (category && category !== 'all' && groupReportDate) ? groupReportDate : result.reportDate,
         groupReportDate,
         reportDates,
@@ -243,6 +244,8 @@ const getCategories = async (req, res) => {
       success: true,
       data: {
         categories,
+        debtSubCategories: amfiService.getDebtSubCategories(),
+        hybridSubCategories: amfiService.getHybridSubCategories(),
         totalCategories: categories.length,
         totalFunds: totalGrowthFunds
       }

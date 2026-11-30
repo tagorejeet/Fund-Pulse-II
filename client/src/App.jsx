@@ -120,6 +120,8 @@ export function App() {
   const [activeCategory, setActiveCategory] = useState('all');
   const [activeDebtSubCategory, setActiveDebtSubCategory] = useState('all');
   const [debtSubCategories, setDebtSubCategories] = useState([]);
+  const [activeHybridSubCategory, setActiveHybridSubCategory] = useState('all');
+  const [hybridSubCategories, setHybridSubCategories] = useState([]);
   const [searchQuery, setSearchQuery] = useState('');
   const [debouncedSearchQuery, setDebouncedSearchQuery] = useState('');
   const [page, setPage] = useState(1);
@@ -414,7 +416,8 @@ export function App() {
     sDate = startDate,
     eDate = endDate,
     calcDate = calculationDate,
-    subCat = activeDebtSubCategory
+    subCat = activeDebtSubCategory,
+    hybridSubCat = activeHybridSubCategory
   ) => {
     const requestId = ++activeRequestIdRef.current;
     if (abortControllerRef.current) {
@@ -429,9 +432,11 @@ export function App() {
       const formattedDays = Array.isArray(daysList) ? daysList.join(',') : String(daysList);
       const isSearchActive = Boolean(query && query.trim());
       const isDebt = cat === 'Debt / Liquid' || (cat && cat.toLowerCase().includes('debt'));
+      const isHybrid = cat === 'Hybrid' || (cat && cat.toLowerCase().includes('hybrid'));
+      const activeSub = isDebt ? subCat : (isHybrid ? hybridSubCat : 'all');
       const res = await fetchFunds({
         category: cat,
-        subCategory: isDebt ? subCat : 'all',
+        subCategory: activeSub,
         search: query,
         plan,
         option: 'growth',
@@ -453,6 +458,7 @@ export function App() {
       setTotalPages(res.data.totalPages || 1);
       if (res.data.categories) setCategoriesList(res.data.categories);
       if (res.data.debtSubCategories) setDebtSubCategories(res.data.debtSubCategories);
+      if (res.data.hybridSubCategories) setHybridSubCategories(res.data.hybridSubCategories);
 
       let effectiveReportDate = res.data.reportDate;
       for (const f of returnedFunds) {
@@ -497,7 +503,7 @@ export function App() {
         setIsLoading(false);
       }
     }
-  }, [activeCategory, activeDebtSubCategory, debouncedSearchQuery, selectedPlan, page, customDaysList, startDate, endDate, calculationDate]);
+  }, [activeCategory, activeDebtSubCategory, activeHybridSubCategory, debouncedSearchQuery, selectedPlan, page, customDaysList, startDate, endDate, calculationDate]);
 
   // Load Batch Schemes for Custom Fund List
   const [customFundsError, setCustomFundsError] = useState(null);
@@ -677,8 +683,8 @@ export function App() {
 
   // Initial Load & Effect triggers
   useEffect(() => {
-    loadFunds(activeCategory, debouncedSearchQuery, selectedPlan, page, customDaysList, startDate, endDate, calculationDate, activeDebtSubCategory);
-  }, [activeCategory, activeDebtSubCategory, debouncedSearchQuery, selectedPlan, page, customDaysList, startDate, endDate, calculationDate, loadFunds]);
+    loadFunds(activeCategory, debouncedSearchQuery, selectedPlan, page, customDaysList, startDate, endDate, calculationDate, activeDebtSubCategory, activeHybridSubCategory);
+  }, [activeCategory, activeDebtSubCategory, activeHybridSubCategory, debouncedSearchQuery, selectedPlan, page, customDaysList, startDate, endDate, calculationDate, loadFunds]);
 
   // Load custom funds when custom tab is active, or gently preload after initial mount
   useEffect(() => {
@@ -919,7 +925,7 @@ export function App() {
     }
 
     try {
-      await loadFunds(activeCategory, searchQuery, selectedPlan, 1, customDaysList, startDate, targetDate, targetDate, activeDebtSubCategory);
+      await loadFunds(activeCategory, searchQuery, selectedPlan, 1, customDaysList, startDate, targetDate, targetDate, activeDebtSubCategory, activeHybridSubCategory);
       if (activeTab === 'custom' && selectedFundIds.size > 0) {
         await loadCustomFunds(selectedFundIds, selectedPlan, customDaysList, startDate, targetDate, targetDate);
       } else if (activeTab === 'suggestion' && suggestionFundIds.size > 0) {
@@ -1059,13 +1065,16 @@ export function App() {
             {/* Tab 1: All Schemes View */}
             {activeTab === 'all' && (
               <div className="space-y-4">
-                {/* Category Navigation Tabs & Debt Subcategory Selector */}
+                {/* Category Navigation Tabs & Debt/Hybrid Subcategory Selector */}
                 <CategoryFilter
                   activeCategory={activeCategory}
                   onSelectCategory={(cat) => {
                     setActiveCategory(cat);
                     if (cat !== 'Debt / Liquid' && !cat.toLowerCase().includes('debt')) {
                       setActiveDebtSubCategory('all');
+                    }
+                    if (cat !== 'Hybrid' && !cat.toLowerCase().includes('hybrid')) {
+                      setActiveHybridSubCategory('all');
                     }
                     setPage(1);
                   }}
@@ -1078,6 +1087,12 @@ export function App() {
                     setPage(1);
                   }}
                   debtSubCategories={debtSubCategories}
+                  activeHybridSubCategory={activeHybridSubCategory}
+                  onSelectHybridSubCategory={(subCat) => {
+                    setActiveHybridSubCategory(subCat);
+                    setPage(1);
+                  }}
+                  hybridSubCategories={hybridSubCategories}
                 />
 
                 {/* Main Master Fund Performance Table */}

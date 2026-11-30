@@ -395,6 +395,72 @@ function matchesDebtSubCategory(schemeSubCategory, filterSubCategory, schemeName
   return aliases.some(a => sKey.includes(a) || a.includes(sKey) || nKey.includes(a));
 }
 
+function determineHybridSubCategory(catStr, nameStr) {
+  const c = (catStr || '').toLowerCase();
+  const n = (nameStr || '').toLowerCase();
+
+  // 1. Aggressive Hybrid
+  if (c.includes('aggressive hybrid') || n.includes('aggressive hybrid') || n.includes('hybrid equity')) {
+    return 'Aggressive Hybrid';
+  }
+  // 2. Conservative Hybrid
+  if (c.includes('conservative hybrid') || n.includes('conservative hybrid') || n.includes('regular savings') || n.includes('debt hybrid')) {
+    return 'Conservative Hybrid';
+  }
+  // 3. Dynamic Asset Allocation or Balanced Advantage
+  if (c.includes('dynamic asset') || c.includes('balanced advantage') || n.includes('balanced advantage') || n.includes('dynamic asset')) {
+    return 'Dynamic Asset Allocation or Balanced Advantage';
+  }
+  // 4. Multi Asset Allocation
+  if (c.includes('multi asset') || n.includes('multi asset')) {
+    return 'Multi Asset Allocation';
+  }
+  // 5. Arbitrage
+  if (c.includes('arbitrage') || n.includes('arbitrage')) {
+    return 'Arbitrage';
+  }
+  // 6. Equity Savings
+  if (c.includes('equity savings') || n.includes('equity savings')) {
+    return 'Equity Savings';
+  }
+  // 7. Balanced Hybrid
+  if (c.includes('balanced hybrid') || n.includes('balanced hybrid')) {
+    return 'Balanced Hybrid';
+  }
+  // Fallbacks:
+  if (n.includes('balanced fund') || n.includes('balanced')) {
+    return 'Dynamic Asset Allocation or Balanced Advantage';
+  }
+  return 'Other Hybrid';
+}
+
+function matchesHybridSubCategory(schemeSubCategory, filterSubCategory, schemeName) {
+  if (!filterSubCategory || filterSubCategory === 'all') return true;
+
+  const normalize = (s) => (s || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+  const fKey = normalize(filterSubCategory);
+  const sKey = normalize(schemeSubCategory);
+  const nKey = normalize(schemeName);
+
+  if (sKey === fKey) return true;
+
+  const aliasMap = {
+    'aggressivehybrid': ['aggressivehybrid', 'hybridequity'],
+    'conservativehybrid': ['conservativehybrid', 'regularsavings', 'debthybrid'],
+    'dynamicassetallocation': ['dynamicassetallocationorbalancedadvantage', 'balancedadvantage', 'dynamicassetallocation', 'dynamicasset'],
+    'dynamicassetallocationorbalancedadvantage': ['dynamicassetallocationorbalancedadvantage', 'balancedadvantage', 'dynamicassetallocation', 'dynamicasset'],
+    'balancedadvantage': ['dynamicassetallocationorbalancedadvantage', 'balancedadvantage', 'dynamicassetallocation', 'dynamicasset'],
+    'multiassetallocation': ['multiassetallocation', 'multiasset'],
+    'multiasset': ['multiassetallocation', 'multiasset'],
+    'arbitrage': ['arbitrage', 'arbitragefund'],
+    'equitysavings': ['equitysavings', 'equitysavingsfund'],
+    'balancedhybrid': ['balancedhybrid', 'balancedhybridfund']
+  };
+
+  const aliases = aliasMap[fKey] || [fKey];
+  return aliases.some(a => sKey.includes(a) || a.includes(sKey) || nKey.includes(a));
+}
+
 class AmfiService {
   constructor() {
     this.masterSchemes = []; // Array of scheme objects
@@ -1724,7 +1790,9 @@ class AmfiService {
             const amcParts = baseName.split(' ');
             const amcName = amcParts.length > 2 ? `${amcParts[0]} ${amcParts[1]} Mutual Fund` : 'Mutual Fund';
             const cat = categorizeScheme(s.category, baseName);
-            const subCatName = cat === 'Debt / Liquid' ? determineDebtSubCategory(s.category, baseName) : '';
+            const subCatName = cat === 'Debt / Liquid'
+              ? determineDebtSubCategory(s.category, baseName)
+              : (cat === 'Hybrid' ? determineHybridSubCategory(s.category, baseName) : '');
             const schemeOption = determineSchemeOption(baseName);
             const aumVal = match ? match.dailyAUM : null;
 
@@ -1752,9 +1820,15 @@ class AmfiService {
             codeToItemMap.set(code, newItem);
           } else {
             const cat = categorizeScheme(s.category, baseName);
-            const subCatName = cat === 'Debt / Liquid' ? determineDebtSubCategory(s.category, baseName) : '';
+            const subCatName = cat === 'Debt / Liquid'
+              ? determineDebtSubCategory(s.category, baseName)
+              : (cat === 'Hybrid' ? determineHybridSubCategory(s.category, baseName) : '');
             if (cat === 'Debt / Liquid' && (!existing.subCategoryName || existing.category === 'Other')) {
               existing.category = 'Debt / Liquid';
+              existing.subCategoryName = subCatName;
+            }
+            if (cat === 'Hybrid' && (!existing.subCategoryName || existing.category === 'Other')) {
+              existing.category = 'Hybrid';
               existing.subCategoryName = subCatName;
             }
             if (!existing.amfiMatch) existing.amfiMatch = findAmfiMatch(baseName);
@@ -2432,13 +2506,15 @@ class AmfiService {
     // Fixed V0 = 10 (as every fund starts at ₹10 base per user specification).
     // VT = Current/valuation NAV.
     // D = Days from fund inception (earliest available NAV date in history) to current valuation date.
-    // Calculated using the Day Calculation formula: calculateDayFormulaReturn(10, VT, D).
+    // T = D_si / 365 (years elapsed since inception).
+    // Calculated using the Yearly Performance formula: calculateFormulaReturn(10, VT, T_si).
     const earliestRecord = sortedNavList[sortedNavList.length - 1];
     if (earliestRecord && earliestRecord.date) {
       const d0 = parseNavDate(earliestRecord.date);
       if (!isNaN(d0.getTime()) && latestDate.getTime() > d0.getTime()) {
         const D_si = Math.max(1, Math.round((latestDate.getTime() - d0.getTime()) / (1000 * 60 * 60 * 24)));
-        resultReturns.returnSI = calculateDayFormulaReturn(10, VT, D_si);
+        const T_si = D_si / 365;
+        resultReturns.returnSI = calculateFormulaReturn(10, VT, T_si);
         resultReturns.inceptionDate = earliestRecord.date;
         resultReturns.inceptionDays = D_si;
       }
@@ -2614,6 +2690,33 @@ class AmfiService {
   }
 
   /**
+   * Retrieve official AMFI Hybrid Subcategories with counts
+   */
+  getHybridSubCategories() {
+    const growthHybridSchemes = this.masterSchemes.filter(s => {
+      const sOpt = s.schemeOption || determineSchemeOption(s.displayName);
+      return sOpt === 'growth' && s.category === 'Hybrid';
+    });
+
+    const subCounts = {};
+    growthHybridSchemes.forEach(s => {
+      const sub = s.subCategoryName || determineHybridSubCategory('', s.displayName);
+      subCounts[sub] = (subCounts[sub] || 0) + 1;
+    });
+
+    return [
+      { id: 'all', name: 'All Sub Categories', count: growthHybridSchemes.length },
+      { id: 'aggressive-hybrid', name: 'Aggressive Hybrid', count: (subCounts['Aggressive Hybrid'] || 0) },
+      { id: 'conservative-hybrid', name: 'Conservative Hybrid', count: (subCounts['Conservative Hybrid'] || 0) },
+      { id: 'equity-savings', name: 'Equity Savings', count: (subCounts['Equity Savings'] || 0) },
+      { id: 'arbitrage', name: 'Arbitrage', count: (subCounts['Arbitrage'] || 0) },
+      { id: 'multi-asset-allocation', name: 'Multi Asset Allocation', count: (subCounts['Multi Asset Allocation'] || 0) },
+      { id: 'dynamic-asset-allocation', name: 'Dynamic Asset Allocation or Balanced Advantage', count: (subCounts['Dynamic Asset Allocation or Balanced Advantage'] || 0) },
+      { id: 'balanced-hybrid', name: 'Balanced Hybrid', count: (subCounts['Balanced Hybrid'] || 0) }
+    ];
+  }
+
+  /**
    * Get filtered and paginated schemes with calculated returns
    */
   async getFunds({ category = 'all', subCategory = 'all', search = '', plan = 'regular', option = 'growth', page = 1, limit = 50, days, customDays = '33,50,67', startDate = null, endDate = null, asOfDate = null }) {
@@ -2637,11 +2740,15 @@ class AmfiService {
       );
     }
 
-    // Sub Category Filter (for Debt / Liquid or any category)
+    // Sub Category Filter (for Debt / Liquid or Hybrid)
     if (subCategory && subCategory.trim().toLowerCase() !== 'all') {
-      filtered = filtered.filter(s => 
-        matchesDebtSubCategory(s.subCategoryName || '', subCategory, s.displayName)
-      );
+      const isHybrid = category && (category.toLowerCase() === 'hybrid' || category.toLowerCase().includes('hybrid'));
+      filtered = filtered.filter(s => {
+        if (isHybrid || s.category === 'Hybrid') {
+          return matchesHybridSubCategory(s.subCategoryName || '', subCategory, s.displayName);
+        }
+        return matchesDebtSubCategory(s.subCategoryName || '', subCategory, s.displayName);
+      });
     }
 
     // Fuzzy / Typo-tolerant Search Filter
@@ -2704,7 +2811,7 @@ class AmfiService {
           displayName: scheme.displayName,
           amfiSchemeName: scheme.amfiSchemeName,
           category: scheme.category,
-          subCategoryName: scheme.subCategoryName || (scheme.category === 'Debt / Liquid' ? determineDebtSubCategory('', scheme.displayName) : ''),
+          subCategoryName: scheme.subCategoryName || (scheme.category === 'Debt / Liquid' ? determineDebtSubCategory('', scheme.displayName) : (scheme.category === 'Hybrid' ? determineHybridSubCategory('', scheme.displayName) : '')),
           schemeOption: scheme.schemeOption || determineSchemeOption(scheme.displayName),
           subCategoryId: scheme.subCategoryId,
           amcName: scheme.amcName,
@@ -2794,6 +2901,7 @@ class AmfiService {
       totalPages,
       customDaysList: daysList,
       debtSubCategories: this.getDebtSubCategories(),
+      hybridSubCategories: this.getHybridSubCategories(),
       reportDate: finalReportDate,
       reportDates: asOfDate ? {
         equity: finalReportDate,
@@ -2889,7 +2997,7 @@ class AmfiService {
           displayName: scheme.displayName,
           amfiSchemeName: scheme.amfiSchemeName,
           category: scheme.category,
-          subCategoryName: scheme.subCategoryName || (scheme.category === 'Debt / Liquid' ? determineDebtSubCategory('', scheme.displayName) : ''),
+          subCategoryName: scheme.subCategoryName || (scheme.category === 'Debt / Liquid' ? determineDebtSubCategory('', scheme.displayName) : (scheme.category === 'Hybrid' ? determineHybridSubCategory('', scheme.displayName) : '')),
           schemeOption: scheme.schemeOption || determineSchemeOption(scheme.displayName),
           subCategoryId: scheme.subCategoryId,
           amcName: scheme.amcName,

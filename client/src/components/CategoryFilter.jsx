@@ -40,6 +40,17 @@ const DEFAULT_DEBT_SUBCATEGORIES = [
   { id: '10-year-gilt', name: '10 Year Gilt' }
 ];
 
+const DEFAULT_HYBRID_SUBCATEGORIES = [
+  { id: 'all', name: 'All Sub Categories' },
+  { id: 'aggressive-hybrid', name: 'Aggressive Hybrid' },
+  { id: 'conservative-hybrid', name: 'Conservative Hybrid' },
+  { id: 'equity-savings', name: 'Equity Savings' },
+  { id: 'arbitrage', name: 'Arbitrage' },
+  { id: 'multi-asset-allocation', name: 'Multi Asset Allocation' },
+  { id: 'dynamic-asset-allocation', name: 'Dynamic Asset Allocation or Balanced Advantage' },
+  { id: 'balanced-hybrid', name: 'Balanced Hybrid' }
+];
+
 const CategoryFilter = ({
   activeCategory,
   onSelectCategory,
@@ -48,13 +59,17 @@ const CategoryFilter = ({
   totalSchemesCount = 0,
   activeDebtSubCategory = 'all',
   onSelectDebtSubCategory,
-  debtSubCategories = []
+  debtSubCategories = [],
+  activeHybridSubCategory = 'all',
+  onSelectHybridSubCategory,
+  hybridSubCategories = []
 }) => {
   const displayList = categoriesList && categoriesList.length > 0
     ? [{ id: 'all', name: 'All Schemes', count: totalSchemesCount }, ...categoriesList]
     : DEFAULT_CATEGORIES;
 
   const isDebtActive = activeCategory === 'Debt / Liquid' || activeCategory === 'debt-liquid';
+  const isHybridActive = activeCategory === 'Hybrid' || activeCategory === 'hybrid';
 
   const subCategoriesList = React.useMemo(() => {
     if (debtSubCategories && debtSubCategories.length > 0) {
@@ -62,6 +77,13 @@ const CategoryFilter = ({
     }
     return DEFAULT_DEBT_SUBCATEGORIES;
   }, [debtSubCategories]);
+
+  const hybridList = React.useMemo(() => {
+    if (hybridSubCategories && hybridSubCategories.length > 0) {
+      return hybridSubCategories;
+    }
+    return DEFAULT_HYBRID_SUBCATEGORIES;
+  }, [hybridSubCategories]);
 
   return (
     <div className="w-full space-y-2.5">
@@ -134,6 +156,46 @@ const CategoryFilter = ({
 
           <div className="ml-auto text-[11px] text-slate-500 dark:text-slate-400 hidden sm:block">
             Showing official SEBI/AMFI debt duration & asset class categorisation
+          </div>
+        </div>
+      )}
+
+      {/* AMFI Official Hybrid Sub Category Selector (Visible when Hybrid is active) */}
+      {isHybridActive && (
+        <div className="flex flex-wrap items-center gap-3 px-4 py-2.5 rounded-xl bg-slate-50 dark:bg-[#0B1936] border border-slate-200 dark:border-slate-800 shadow-sm transition-all animate-fade-in">
+          <div className="flex items-center gap-2 text-xs font-bold text-slate-700 dark:text-slate-300">
+            <Layers className="w-4 h-4 text-brand-600 dark:text-blue-400" />
+            <span>Sub Category:</span>
+          </div>
+
+          <div className="relative min-w-[280px]">
+            <select
+              value={activeHybridSubCategory}
+              onChange={(e) => onSelectHybridSubCategory && onSelectHybridSubCategory(e.target.value)}
+              className="w-full appearance-none pl-3.5 pr-9 py-1.5 text-xs font-semibold rounded-lg bg-white dark:bg-[#132B55] text-slate-800 dark:text-white border border-slate-300 dark:border-blue-400/40 shadow-sm focus:outline-none focus:ring-2 focus:ring-brand-500 cursor-pointer"
+            >
+              {hybridList.map(sub => (
+                <option key={sub.id} value={sub.id}>
+                  {sub.name} {sub.count !== undefined && sub.count > 0 ? `(${sub.count})` : ''}
+                </option>
+              ))}
+            </select>
+            <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center px-2.5 text-slate-500 dark:text-slate-400">
+              <ChevronDown className="w-4 h-4" />
+            </div>
+          </div>
+
+          {activeHybridSubCategory !== 'all' && (
+            <button
+              onClick={() => onSelectHybridSubCategory && onSelectHybridSubCategory('all')}
+              className="px-2.5 py-1 text-[11px] font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 rounded-md transition-colors"
+            >
+              Clear Sub Category Filter
+            </button>
+          )}
+
+          <div className="ml-auto text-[11px] text-slate-500 dark:text-slate-400 hidden sm:block">
+            Showing official SEBI/AMFI hybrid asset allocation categorisation
           </div>
         </div>
       )}
