@@ -147,12 +147,11 @@ export const exportSipToExcel = async ({
     views: [{ showGridLines: true }]
   });
 
-  // Table Headers (10 columns: AMC Name & Plan removed; AUM added)
+  // Table Headers (9 columns: Monthly SIP column removed per user request; shown in header row)
   const headers = [
     'Category',
     'Scheme Name',
     'AUM (Cr)',
-    'Monthly SIP (₹)',
     'Current NAV (₹)',
     '1 Yr SIP (%)',
     '2 Yr SIP (%)',
@@ -168,7 +167,6 @@ export const exportSipToExcel = async ({
     { width: 22 }, // Category
     { width: 48 }, // Scheme Name
     { width: 14 }, // AUM (Cr)
-    { width: 16 }, // Monthly SIP (₹)
     { width: 16 }, // Current NAV (₹)
     { width: 13 }, // 1 Yr SIP (%)
     { width: 13 }, // 2 Yr SIP (%)
@@ -307,16 +305,8 @@ export const exportSipToExcel = async ({
       aumCell.alignment = { horizontal: 'center', vertical: 'middle' };
       aumCell.border = { top: BORDER_THIN, bottom: BORDER_THIN, left: BORDER_THIN, right: BORDER_THIN };
 
-      // Col 4: Monthly SIP (₹)
-      const sipCell = wsOverview.getCell(rowNum, 4);
-      sipCell.value = Number(monthlySip);
-      sipCell.numFmt = '"₹"#,##0';
-      sipCell.font = { name: FONT_FAMILY, size: 12, bold: false, color: { argb: 'FF000000' } };
-      sipCell.alignment = { horizontal: 'center', vertical: 'middle' };
-      sipCell.border = { top: BORDER_THIN, bottom: BORDER_THIN, left: BORDER_THIN, right: BORDER_THIN };
-
-      // Col 5: Current NAV (₹)
-      const navCell = wsOverview.getCell(rowNum, 5);
+      // Col 4: Current NAV (₹)
+      const navCell = wsOverview.getCell(rowNum, 4);
       const navVal = parseNav(fund.currentNav ?? fund.navRegular ?? fund.nav);
       if (navVal !== null) {
         navCell.value = navVal;
@@ -328,7 +318,7 @@ export const exportSipToExcel = async ({
       navCell.alignment = { horizontal: 'center', vertical: 'middle' };
       navCell.border = { top: BORDER_THIN, bottom: BORDER_THIN, left: BORDER_THIN, right: BORDER_THIN };
 
-      // Cols 6-10: SIP Returns (1Y, 2Y, 3Y, 5Y, 10Y)
+      // Cols 5-9: SIP Returns (1Y, 2Y, 3Y, 5Y, 10Y)
       const returnVals = [
         parsePct(fund.returns?.return1Yr),
         parsePct(fund.returns?.return2Yr),
@@ -338,7 +328,7 @@ export const exportSipToExcel = async ({
       ];
 
       returnVals.forEach((ret, rIdx) => {
-        const colIdx = 6 + rIdx;
+        const colIdx = 5 + rIdx;
         const cell = wsOverview.getCell(rowNum, colIdx);
         if (ret !== null) {
           cell.value = ret;
@@ -421,22 +411,14 @@ export const exportSipToExcel = async ({
       aumCell.alignment = { horizontal: 'center', vertical: 'middle' };
       aumCell.border = { top: BORDER_THIN, bottom: BORDER_THIN, left: BORDER_THIN, right: BORDER_THIN };
 
-      // Col 4: Monthly SIP (₹)
-      const sipCell = wsOverview.getCell(rowNum, 4);
-      sipCell.value = Number(monthlySip);
-      sipCell.numFmt = '"₹"#,##0';
-      sipCell.font = { name: FONT_FAMILY, size: 12, bold: false, color: { argb: 'FF000000' } };
-      sipCell.alignment = { horizontal: 'center', vertical: 'middle' };
-      sipCell.border = { top: BORDER_THIN, bottom: BORDER_THIN, left: BORDER_THIN, right: BORDER_THIN };
-
-      // Col 5: Current NAV - Indices do not have NAV, show '-'
-      const navCell = wsOverview.getCell(rowNum, 5);
+      // Col 4: Current NAV - Indices do not have NAV, show '-'
+      const navCell = wsOverview.getCell(rowNum, 4);
       navCell.value = '-';
       navCell.font = { name: FONT_FAMILY, size: 12, bold: false, color: { argb: 'FF000000' } };
       navCell.alignment = { horizontal: 'center', vertical: 'middle' };
       navCell.border = { top: BORDER_THIN, bottom: BORDER_THIN, left: BORDER_THIN, right: BORDER_THIN };
 
-      // Cols 6-10: SIP Returns
+      // Cols 5-9: SIP Returns
       const returnVals = [
         parsePct(idx.returns?.return1Yr),
         parsePct(idx.returns?.return2Yr),
@@ -446,7 +428,7 @@ export const exportSipToExcel = async ({
       ];
 
       returnVals.forEach((ret, rIdx) => {
-        const colIdx = 6 + rIdx;
+        const colIdx = 5 + rIdx;
         const cell = wsOverview.getCell(rowNum, colIdx);
         if (ret !== null) {
           cell.value = ret;
