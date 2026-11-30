@@ -13,11 +13,13 @@ const getFunds = async (req, res) => {
   try {
     const { category, subCategory, search, plan = 'regular', option = 'all', page = 1, limit = 50, days, customDays, startDate, endDate, asOfDate, calculationDate, date } = req.query;
     let resolvedAsOfDate = asOfDate || calculationDate || date || null;
-    if (resolvedAsOfDate && amfiService.reportDate) {
+    if (resolvedAsOfDate) {
       const targetTime = amfiService.parseNavDate(resolvedAsOfDate).getTime();
-      const reportTime = amfiService.parseNavDate(amfiService.reportDate).getTime();
-      if (targetTime >= reportTime) {
-        resolvedAsOfDate = amfiService.reportDate;
+      const todayEnd = new Date();
+      todayEnd.setHours(23, 59, 59, 999);
+      // If requested date is today or future, treat as current valuation to fetch latest market data without backdating
+      if (targetTime >= todayEnd.getTime() - 24 * 3600 * 1000) {
+        resolvedAsOfDate = null;
       }
     }
 
@@ -76,11 +78,13 @@ const getBatchFunds = async (req, res) => {
   try {
     const { ids = [], plan = 'regular', days, customDays, startDate, endDate, asOfDate, calculationDate, date } = req.body;
     let resolvedAsOfDate = asOfDate || calculationDate || date || null;
-    if (resolvedAsOfDate && amfiService.reportDate) {
+    if (resolvedAsOfDate) {
       const targetTime = amfiService.parseNavDate(resolvedAsOfDate).getTime();
-      const reportTime = amfiService.parseNavDate(amfiService.reportDate).getTime();
-      if (targetTime >= reportTime) {
-        resolvedAsOfDate = amfiService.reportDate;
+      const todayEnd = new Date();
+      todayEnd.setHours(23, 59, 59, 999);
+      // If requested date is today or future, treat as current valuation to fetch latest market data without backdating
+      if (targetTime >= todayEnd.getTime() - 24 * 3600 * 1000) {
+        resolvedAsOfDate = null;
       }
     }
 
@@ -100,7 +104,7 @@ const getBatchFunds = async (req, res) => {
         total: result.total,
         customDaysList: result.customDaysList,
         reportDate: result.reportDate,
-        reportDates: amfiService.getGroupNavDates(),
+        reportDates: result.reportDates || amfiService.getGroupNavDates(),
         lastUpdated: result.lastUpdated
       }
     });

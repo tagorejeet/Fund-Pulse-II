@@ -447,13 +447,29 @@ export function App() {
       // Ignore response if a newer search/pagination request was triggered
       if (requestId !== activeRequestIdRef.current) return;
 
-      setFunds(res.data.funds || []);
+      const returnedFunds = res.data.funds || [];
+      setFunds(returnedFunds);
       setTotalFunds(res.data.total || 0);
       setTotalPages(res.data.totalPages || 1);
       if (res.data.categories) setCategoriesList(res.data.categories);
       if (res.data.debtSubCategories) setDebtSubCategories(res.data.debtSubCategories);
 
-      const effectiveReportDate = res.data.reportDate || res.data.funds?.[0]?.navDate;
+      let effectiveReportDate = res.data.reportDate;
+      for (const f of returnedFunds) {
+        if (f.navDate) {
+          if (!effectiveReportDate) {
+            effectiveReportDate = f.navDate;
+          } else {
+            const fIso = formatAmfiDateToIso(f.navDate);
+            const effIso = formatAmfiDateToIso(effectiveReportDate);
+            if (fIso && effIso && fIso > effIso) {
+              effectiveReportDate = f.navDate;
+            }
+          }
+        }
+      }
+      effectiveReportDate = effectiveReportDate || returnedFunds[0]?.navDate;
+
       setMeta({
         reportDate: effectiveReportDate,
         reportDates: res.data.reportDates,
@@ -524,16 +540,34 @@ export function App() {
 
       if (requestId !== activeCustomRequestIdRef.current) return;
 
-      setCustomFunds(res.data?.funds || []);
-      if (res.data?.reportDate) {
+      const returnedFunds = res.data?.funds || [];
+      setCustomFunds(returnedFunds);
+
+      let effectiveReportDate = res.data?.reportDate;
+      for (const f of returnedFunds) {
+        if (f.navDate) {
+          if (!effectiveReportDate) {
+            effectiveReportDate = f.navDate;
+          } else {
+            const fIso = formatAmfiDateToIso(f.navDate);
+            const effIso = formatAmfiDateToIso(effectiveReportDate);
+            if (fIso && effIso && fIso > effIso) {
+              effectiveReportDate = f.navDate;
+            }
+          }
+        }
+      }
+      effectiveReportDate = effectiveReportDate || returnedFunds[0]?.navDate;
+
+      if (effectiveReportDate) {
         setMeta(prev => ({
           ...prev,
-          reportDate: res.data.reportDate,
-          reportDates: res.data.reportDates || prev?.reportDates,
-          lastUpdated: res.data.lastUpdated || prev?.lastUpdated || new Date().toISOString()
+          reportDate: effectiveReportDate,
+          reportDates: res.data?.reportDates || prev?.reportDates,
+          lastUpdated: res.data?.lastUpdated || prev?.lastUpdated || new Date().toISOString()
         }));
         if (!isDateManuallyChangedRef.current) {
-          const resolvedIso = formatAmfiDateToIso(res.data.reportDate);
+          const resolvedIso = formatAmfiDateToIso(effectiveReportDate);
           if (resolvedIso && resolvedIso !== calculationDate) {
             setCalculationDate(resolvedIso);
             setEndDate(resolvedIso);
@@ -594,16 +628,34 @@ export function App() {
 
       if (requestId !== activeSuggestionRequestIdRef.current) return;
 
-      setSuggestionFunds(res.data?.funds || []);
-      if (res.data?.reportDate) {
+      const returnedFunds = res.data?.funds || [];
+      setSuggestionFunds(returnedFunds);
+
+      let effectiveReportDate = res.data?.reportDate;
+      for (const f of returnedFunds) {
+        if (f.navDate) {
+          if (!effectiveReportDate) {
+            effectiveReportDate = f.navDate;
+          } else {
+            const fIso = formatAmfiDateToIso(f.navDate);
+            const effIso = formatAmfiDateToIso(effectiveReportDate);
+            if (fIso && effIso && fIso > effIso) {
+              effectiveReportDate = f.navDate;
+            }
+          }
+        }
+      }
+      effectiveReportDate = effectiveReportDate || returnedFunds[0]?.navDate;
+
+      if (effectiveReportDate) {
         setMeta(prev => ({
           ...prev,
-          reportDate: res.data.reportDate,
-          reportDates: res.data.reportDates || prev?.reportDates,
-          lastUpdated: res.data.lastUpdated || prev?.lastUpdated || new Date().toISOString()
+          reportDate: effectiveReportDate,
+          reportDates: res.data?.reportDates || prev?.reportDates,
+          lastUpdated: res.data?.lastUpdated || prev?.lastUpdated || new Date().toISOString()
         }));
         if (!isDateManuallyChangedRef.current) {
-          const resolvedIso = formatAmfiDateToIso(res.data.reportDate);
+          const resolvedIso = formatAmfiDateToIso(effectiveReportDate);
           if (resolvedIso && resolvedIso !== calculationDate) {
             setCalculationDate(resolvedIso);
             setEndDate(resolvedIso);

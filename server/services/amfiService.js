@@ -2733,28 +2733,35 @@ class AmfiService {
       }
     }
 
-    if (!asOfDate && latestFundNavDate && (!this.reportDate || parseNavDate(latestFundNavDate).getTime() > parseNavDate(this.reportDate).getTime())) {
-      this.reportDate = latestFundNavDate;
+    // Auto-advance this.reportDate and this.groupNavDates if any fund computed a newer verified NAV date
+    if (latestFundNavDate) {
+      const lTime = parseNavDate(latestFundNavDate).getTime();
+      if (!this.reportDate || lTime > parseNavDate(this.reportDate).getTime()) {
+        this.reportDate = latestFundNavDate;
+      }
+      if (this.groupNavDates) {
+        for (const grp of ['equity', 'debt', 'hybrid', 'other']) {
+          if (!this.groupNavDates[grp] || lTime > parseNavDate(this.groupNavDates[grp]).getTime()) {
+            this.groupNavDates[grp] = latestFundNavDate;
+          }
+        }
+      }
     }
 
-    let finalReportDate = null;
+    let finalReportDate = latestFundNavDate;
     if (asOfDate) {
       const asOfTime = parseNavDate(asOfDate).getTime();
       const asOfFormatted = formatAmfiDate(parseNavDate(asOfDate));
-      if (histAumRes?.effectiveDate && parseNavDate(histAumRes.effectiveDate).getTime() <= asOfTime) {
-        finalReportDate = histAumRes.effectiveDate;
-      } else if (latestFundNavDate && parseNavDate(latestFundNavDate).getTime() <= asOfTime) {
-        finalReportDate = latestFundNavDate;
-      } else {
-        finalReportDate = asOfFormatted;
+      if (!finalReportDate || parseNavDate(finalReportDate).getTime() > asOfTime) {
+        if (histAumRes?.effectiveDate && parseNavDate(histAumRes.effectiveDate).getTime() <= asOfTime) {
+          finalReportDate = histAumRes.effectiveDate;
+        } else {
+          finalReportDate = asOfFormatted;
+        }
       }
     } else {
-      finalReportDate = latestFundNavDate;
-      if (!finalReportDate || (histAumRes?.effectiveDate && parseNavDate(histAumRes.effectiveDate).getTime() > parseNavDate(finalReportDate).getTime())) {
-        finalReportDate = histAumRes?.effectiveDate;
-      }
       if (!finalReportDate) {
-        finalReportDate = this.reportDate;
+        finalReportDate = histAumRes?.effectiveDate || this.reportDate;
       }
     }
 
@@ -2919,28 +2926,35 @@ class AmfiService {
       }
     }
 
-    if (!asOfDate && latestFundNavDate && (!this.reportDate || parseNavDate(latestFundNavDate).getTime() > parseNavDate(this.reportDate).getTime())) {
-      this.reportDate = latestFundNavDate;
+    // Auto-advance this.reportDate and this.groupNavDates if any fund computed a newer verified NAV date
+    if (latestFundNavDate) {
+      const lTime = parseNavDate(latestFundNavDate).getTime();
+      if (!this.reportDate || lTime > parseNavDate(this.reportDate).getTime()) {
+        this.reportDate = latestFundNavDate;
+      }
+      if (this.groupNavDates) {
+        for (const grp of ['equity', 'debt', 'hybrid', 'other']) {
+          if (!this.groupNavDates[grp] || lTime > parseNavDate(this.groupNavDates[grp]).getTime()) {
+            this.groupNavDates[grp] = latestFundNavDate;
+          }
+        }
+      }
     }
 
-    let finalReportDate = null;
+    let finalReportDate = latestFundNavDate;
     if (asOfDate) {
       const asOfTime = parseNavDate(asOfDate).getTime();
       const asOfFormatted = formatAmfiDate(parseNavDate(asOfDate));
-      if (histAumRes?.effectiveDate && parseNavDate(histAumRes.effectiveDate).getTime() <= asOfTime) {
-        finalReportDate = histAumRes.effectiveDate;
-      } else if (latestFundNavDate && parseNavDate(latestFundNavDate).getTime() <= asOfTime) {
-        finalReportDate = latestFundNavDate;
-      } else {
-        finalReportDate = asOfFormatted;
+      if (!finalReportDate || parseNavDate(finalReportDate).getTime() > asOfTime) {
+        if (histAumRes?.effectiveDate && parseNavDate(histAumRes.effectiveDate).getTime() <= asOfTime) {
+          finalReportDate = histAumRes.effectiveDate;
+        } else {
+          finalReportDate = asOfFormatted;
+        }
       }
     } else {
-      finalReportDate = latestFundNavDate;
-      if (!finalReportDate || (histAumRes?.effectiveDate && parseNavDate(histAumRes.effectiveDate).getTime() > parseNavDate(finalReportDate).getTime())) {
-        finalReportDate = histAumRes?.effectiveDate;
-      }
       if (!finalReportDate) {
-        finalReportDate = this.reportDate;
+        finalReportDate = histAumRes?.effectiveDate || this.reportDate;
       }
     }
 
