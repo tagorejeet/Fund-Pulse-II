@@ -184,6 +184,9 @@ const getFundById = async (req, res) => {
           return3Yr: computed.return3Yr,
           return5Yr: computed.return5Yr,
           return10Yr: computed.return10Yr,
+          returnSI: computed.returnSI,
+          inceptionDate: computed.inceptionDate,
+          inceptionDays: computed.inceptionDays,
           dayReturns: computed.dayReturns,
           customDaysList: computed.customDaysList,
           ...Object.fromEntries(

@@ -133,9 +133,11 @@ export function buildSuggestionSheetWorksheet(workbook, {
         '5 Yr Reg (%)',
         '5 Yr Dir (%)',
         '10 Yr Reg (%)',
-        '10 Yr Dir (%)'
+        '10 Yr Dir (%)',
+        'SI Reg (%)',
+        'SI Dir (%)'
       ];
-      colWidths = [32.75, 47.38, 12.0, 11.0, 11.0, 11.0, 11.0, 11.0, 11.0, 11.0, 11.0, 11.0, 11.0, 11.5, 11.5];
+      colWidths = [32.75, 47.38, 12.0, 11.0, 11.0, 11.0, 11.0, 11.0, 11.0, 11.0, 11.0, 11.0, 11.0, 11.5, 11.5, 11.5, 11.5];
     }
   } else {
     if (isDaysMode) {
@@ -143,8 +145,8 @@ export function buildSuggestionSheetWorksheet(workbook, {
       headers = ['Category', 'Scheme name', 'AUM (Cr)', 'Current NAV', ...dayHeaders];
       colWidths = [32.75, 47.38, 12.0, 11.0, ...customDaysList.map(() => 11.0)];
     } else {
-      headers = ['Category', 'Scheme name', 'AUM (Cr)', '1 Yr (%)', '2 Yr (%)', '3 Yr (%)', '5 Yr (%)', '10 Yr (%)'];
-      colWidths = [32.75, 47.38, 12.0, 10.5, 10.5, 10.5, 10.5, 11.5];
+      headers = ['Category', 'Scheme name', 'AUM (Cr)', '1 Yr (%)', '2 Yr (%)', '3 Yr (%)', '5 Yr (%)', '10 Yr (%)', 'SI (%)'];
+      colWidths = [32.75, 47.38, 12.0, 10.5, 10.5, 10.5, 10.5, 11.5, 11.5];
     }
   }
 
@@ -298,7 +300,9 @@ export function buildSuggestionSheetWorksheet(workbook, {
             parsePct(fund.regReturn5Yr ?? fund.return5Yr),
             parsePct(fund.dirReturn5Yr),
             parsePct(fund.regReturn10Yr ?? fund.return10Yr),
-            parsePct(fund.dirReturn10Yr)
+            parsePct(fund.dirReturn10Yr),
+            parsePct(fund.regReturnSI ?? fund.returnSI),
+            parsePct(fund.dirReturnSI)
           ];
           returnVals.forEach((ret, rIdx) => {
             const colIdx = 6 + rIdx;
@@ -346,7 +350,8 @@ export function buildSuggestionSheetWorksheet(workbook, {
             parsePct(fund.return2Yr),
             parsePct(fund.return3Yr),
             parsePct(fund.return5Yr),
-            parsePct(fund.return10Yr)
+            parsePct(fund.return10Yr),
+            parsePct(fund.returnSI)
           ];
           startRetCol = 4;
         }
@@ -461,7 +466,8 @@ export function buildSuggestionSheetWorksheet(workbook, {
           const r3 = parsePct(idx.return3Yr);
           const r5 = parsePct(idx.return5Yr);
           const r10 = parsePct(idx.return10Yr);
-          retCols = [r1, r1, r2, r2, r3, r3, r5, r5, r10, r10];
+          const rSI = parsePct(idx.returnSI);
+          retCols = [r1, r1, r2, r2, r3, r3, r5, r5, r10, r10, rSI, rSI];
         }
         startCol = 6;
       } else {
@@ -481,7 +487,8 @@ export function buildSuggestionSheetWorksheet(workbook, {
             parsePct(idx.return2Yr),
             parsePct(idx.return3Yr),
             parsePct(idx.return5Yr),
-            parsePct(idx.return10Yr)
+            parsePct(idx.return10Yr),
+            parsePct(idx.returnSI)
           ];
           startCol = 4;
         }
@@ -691,6 +698,7 @@ export function buildCombinedSummaryWorksheet(workbook, funds = [], indices = []
     '3 Yr (%)',
     '5 Yr (%)',
     '10 Yr (%)',
+    'SI (%)',
     'Data Date'
   ];
 
@@ -700,6 +708,7 @@ export function buildCombinedSummaryWorksheet(workbook, funds = [], indices = []
     { width: 22 },
     { width: 48 },
     { width: 20 },
+    { width: 12 },
     { width: 12 },
     { width: 12 },
     { width: 12 },
@@ -760,6 +769,7 @@ export function buildCombinedSummaryWorksheet(workbook, funds = [], indices = []
       parsePct(fund.return3Yr),
       parsePct(fund.return5Yr),
       parsePct(fund.return10Yr),
+      parsePct(fund.returnSI),
       fund.reportDate || reportDate || 'N/A'
     ];
 
@@ -775,7 +785,7 @@ export function buildCombinedSummaryWorksheet(workbook, funds = [], indices = []
 
       if (colIdx === 4 && typeof cellVal === 'number') {
         cell.numFmt = '#,##0.00';
-      } else if (colIdx >= 5 && colIdx <= 9 && typeof cellVal === 'number') {
+      } else if (colIdx >= 5 && colIdx <= 10 && typeof cellVal === 'number') {
         cell.numFmt = '0.00%';
       }
 
@@ -804,6 +814,7 @@ export function buildCombinedSummaryWorksheet(workbook, funds = [], indices = []
       parsePct(idx.return3Yr),
       parsePct(idx.return5Yr),
       parsePct(idx.return10Yr),
+      parsePct(idx.returnSI),
       idx.dataDate || 'N/A'
     ];
 
@@ -819,7 +830,7 @@ export function buildCombinedSummaryWorksheet(workbook, funds = [], indices = []
 
       if (colIdx === 4 && typeof cellVal === 'number') {
         cell.numFmt = '#,##0.00';
-      } else if (colIdx >= 5 && colIdx <= 9 && typeof cellVal === 'number') {
+      } else if (colIdx >= 5 && colIdx <= 10 && typeof cellVal === 'number') {
         cell.numFmt = '0.00%';
       }
 

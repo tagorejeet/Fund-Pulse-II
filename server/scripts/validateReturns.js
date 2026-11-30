@@ -45,7 +45,8 @@ async function runValidation() {
     p2Y: { calculated: 0, insufficient: 0, errors: 0 },
     p3Y: { calculated: 0, insufficient: 0, errors: 0 },
     p5Y: { calculated: 0, insufficient: 0, errors: 0 },
-    p10Y: { calculated: 0, insufficient: 0, errors: 0 }
+    p10Y: { calculated: 0, insufficient: 0, errors: 0 },
+    pSI: { calculated: 0, insufficient: 0, errors: 0 }
   };
 
   const debugRows = [];
@@ -93,6 +94,19 @@ async function runValidation() {
       }
     }
 
+    if (res.returnSI !== null && !isNaN(res.returnSI)) {
+      summary.pSI.calculated++;
+      rowStatuses['SI'] = `PASS (${res.returnSI > 0 ? '+' : ''}${res.returnSI}%)`;
+    } else {
+      if (navList.length <= 1) {
+        summary.pSI.insufficient++;
+        rowStatuses['SI'] = 'LEGIT_N/A (No history)';
+      } else {
+        summary.pSI.errors++;
+        rowStatuses['SI'] = 'ERROR (History available but returnSI was null)';
+      }
+    }
+
     debugRows.push({
       Fund: fund.displayName.slice(0, 36),
       Category: fund.category,
@@ -103,7 +117,8 @@ async function runValidation() {
       '2Y': rowStatuses['2Y'],
       '3Y': rowStatuses['3Y'],
       '5Y': rowStatuses['5Y'],
-      '10Y': rowStatuses['10Y']
+      '10Y': rowStatuses['10Y'],
+      'SI': rowStatuses['SI']
     });
 
     if ((i + 1) % 10 === 0 || i === allTestFunds.length - 1) {
@@ -126,6 +141,7 @@ async function runValidation() {
   console.log(`3Y:  ${summary.p3Y.calculated} calculated | ${summary.p3Y.insufficient} legitimately insufficient | ${summary.p3Y.errors} errors`);
   console.log(`5Y:  ${summary.p5Y.calculated} calculated | ${summary.p5Y.insufficient} legitimately insufficient | ${summary.p5Y.errors} errors`);
   console.log(`10Y: ${summary.p10Y.calculated} calculated | ${summary.p10Y.insufficient} legitimately insufficient | ${summary.p10Y.errors} errors`);
+  console.log(`SI:  ${summary.pSI.calculated} calculated | ${summary.pSI.insufficient} legitimately insufficient | ${summary.pSI.errors} errors`);
 
   // Multiple Valuation Dates Test
   console.log('\n' + '='.repeat(90));
@@ -145,10 +161,10 @@ async function runValidation() {
     const res = await amfiService.computeReturnsForScheme(nipponScheme, 'regular', '33,50,67', null, null, td.date);
     console.log(`\nValuation Date: ${td.label} (${td.date || 'Today'})`);
     console.log(`  Effective NAV Date: ${res.navDate} | NAV: ₹${res.currentNav}`);
-    console.log(`  1Y: ${res.return1Yr}% | 2Y: ${res.return2Yr}% | 3Y: ${res.return3Yr}% | 5Y: ${res.return5Yr}% | 10Y: ${res.return10Yr}%`);
+    console.log(`  1Y: ${res.return1Yr}% | 2Y: ${res.return2Yr}% | 3Y: ${res.return3Yr}% | 5Y: ${res.return5Yr}% | 10Y: ${res.return10Yr}% | SI: ${res.returnSI}% (${res.inceptionDays} days, since ${res.inceptionDate})`);
   }
 
-  const totalErrors = summary.p1Y.errors + summary.p2Y.errors + summary.p3Y.errors + summary.p5Y.errors + summary.p10Y.errors;
+  const totalErrors = summary.p1Y.errors + summary.p2Y.errors + summary.p3Y.errors + summary.p5Y.errors + summary.p10Y.errors + summary.pSI.errors;
   console.log('\n' + '='.repeat(90));
   if (totalErrors === 0) {
     console.log('>>> ALL VALIDATION CHECKS PASSED WITH ZERO CALCULATION ERRORS! <<<');

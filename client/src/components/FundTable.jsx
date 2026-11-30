@@ -305,6 +305,12 @@ const FundTable = ({
                       <th onClick={() => handleSort('dirReturn10Yr')} className="p-3.5 cursor-pointer hover:text-slate-900 dark:hover:text-white transition-colors group select-none min-w-[85px] text-center">
                         <div className="flex items-center justify-center gap-1"><span>10Y Dir</span>{renderSortIcon('dirReturn10Yr')}</div>
                       </th>
+                      <th onClick={() => handleSort('regReturnSI')} className="p-3.5 cursor-pointer hover:text-slate-900 dark:hover:text-white transition-colors group select-none min-w-[85px] text-center">
+                        <div className="flex items-center justify-center gap-1"><span>SI Reg</span>{renderSortIcon('regReturnSI')}</div>
+                      </th>
+                      <th onClick={() => handleSort('dirReturnSI')} className="p-3.5 cursor-pointer hover:text-slate-900 dark:hover:text-white transition-colors group select-none min-w-[85px] text-center">
+                        <div className="flex items-center justify-center gap-1"><span>SI Dir</span>{renderSortIcon('dirReturnSI')}</div>
+                      </th>
                     </>
                   ) : (
                     <>
@@ -355,6 +361,16 @@ const FundTable = ({
                         <div className="flex items-center gap-1.5">
                           <span>10 Yr (%)</span>
                           {renderSortIcon('return10Yr')}
+                        </div>
+                      </th>
+
+                      <th 
+                        onClick={() => handleSort('returnSI')} 
+                        className="p-3.5 cursor-pointer hover:text-slate-900 dark:hover:text-white transition-colors group select-none min-w-[90px]"
+                      >
+                        <div className="flex items-center gap-1.5">
+                          <span>SI (%)</span>
+                          {renderSortIcon('returnSI')}
                         </div>
                       </th>
                     </>
@@ -553,6 +569,8 @@ const FundTable = ({
                             <td className="p-3.5 whitespace-nowrap font-mono text-[11px] text-center">{formatPct(fund.dirReturn5Yr ?? fund.return5Yr)}</td>
                             <td className="p-3.5 whitespace-nowrap font-mono text-[11px] text-center">{formatPct(fund.regReturn10Yr ?? fund.return10Yr)}</td>
                             <td className="p-3.5 whitespace-nowrap font-mono text-[11px] text-center">{formatPct(fund.dirReturn10Yr ?? fund.return10Yr)}</td>
+                            <td className="p-3.5 whitespace-nowrap font-mono text-[11px] text-center">{formatPct(fund.regReturnSI ?? fund.returnSI)}</td>
+                            <td className="p-3.5 whitespace-nowrap font-mono text-[11px] text-center">{formatPct(fund.dirReturnSI ?? fund.returnSI)}</td>
                           </>
                         ) : (
                           <>
@@ -574,6 +592,10 @@ const FundTable = ({
 
                             <td className="p-3.5 whitespace-nowrap font-mono text-[11px]">
                               {formatPct(fund.return10Yr)}
+                            </td>
+
+                            <td className="p-3.5 whitespace-nowrap font-mono text-[11px]">
+                              {formatPct(fund.returnSI)}
                             </td>
                           </>
                         )

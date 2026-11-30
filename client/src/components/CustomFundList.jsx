@@ -526,6 +526,8 @@ export const CustomFundList = ({
                                 <th className="p-3 text-center">5Y Dir</th>
                                 <th className="p-3 text-center">10Y Reg</th>
                                 <th className="p-3 text-center">10Y Dir</th>
+                                <th className="p-3 text-center">SI Reg</th>
+                                <th className="p-3 text-center">SI Dir</th>
                               </>
                             ) : (
                               <>
@@ -534,6 +536,7 @@ export const CustomFundList = ({
                                 <th className="p-3 text-center">3Y</th>
                                 <th className="p-3 text-center">5Y</th>
                                 <th className="p-3 text-center">10Y</th>
+                                <th className="p-3 text-center">SI</th>
                               </>
                             )
                           ) : (
@@ -634,6 +637,8 @@ export const CustomFundList = ({
                                     <td className="p-3 text-center">{formatPct(fund.dirReturn5Yr ?? fund.return5Yr)}</td>
                                     <td className="p-3 text-center">{formatPct(fund.regReturn10Yr ?? fund.return10Yr)}</td>
                                     <td className="p-3 text-center">{formatPct(fund.dirReturn10Yr ?? fund.return10Yr)}</td>
+                                    <td className="p-3 text-center">{formatPct(fund.regReturnSI ?? fund.returnSI)}</td>
+                                    <td className="p-3 text-center">{formatPct(fund.dirReturnSI ?? fund.returnSI)}</td>
                                   </>
                                 ) : (
                                   <>
@@ -642,6 +647,7 @@ export const CustomFundList = ({
                                     <td className="p-3 text-center">{formatPct(fund.return3Yr)}</td>
                                     <td className="p-3 text-center">{formatPct(fund.return5Yr)}</td>
                                     <td className="p-3 text-center">{formatPct(fund.return10Yr)}</td>
+                                    <td className="p-3 text-center">{formatPct(fund.returnSI)}</td>
                                   </>
                                 )
                               ) : (
@@ -728,6 +734,7 @@ export const CustomFundList = ({
                         <th className="p-3 text-right">3Y</th>
                         <th className="p-3 text-right">5Y</th>
                         <th className="p-3 text-right">10Y</th>
+                        <th className="p-3 text-right">SI</th>
                       </>
                     )}
                     <th className="p-3 text-center min-w-[130px]">Valuation Date</th>
@@ -772,6 +779,7 @@ export const CustomFundList = ({
                             <td className="p-3 text-right">{formatPct(idx.return3Yr)}</td>
                             <td className="p-3 text-right">{formatPct(idx.return5Yr)}</td>
                             <td className="p-3 text-right">{formatPct(idx.return10Yr)}</td>
+                            <td className="p-3 text-right">{formatPct(idx.returnSI)}</td>
                           </>
                         )}
                         <td className="p-3 text-center text-xs font-sans">

@@ -184,9 +184,9 @@ const FundDetailModal = ({ fund, onClose }) => {
                     <td className="p-3">{formatPct(fund.return10YearBenchmark ?? fund.benchmarkReturn10Yr)}</td>
                   </tr>
                   <tr className="bg-slate-50/60 dark:bg-slate-900/30 font-semibold">
-                    <td className="p-3 font-sans text-slate-900 dark:text-slate-200">Since Launch</td>
-                    <td className="p-3">{formatPct(fund.returnSinceLaunchRegular ?? fund.regReturnSinceLaunch ?? fund.returnSinceLaunch)}</td>
-                    <td className="p-3">{formatPct(fund.returnSinceLaunchDirect ?? fund.dirReturnSinceLaunch ?? (fund.planUsed === 'Direct' ? fund.returnSinceLaunch : null))}</td>
+                    <td className="p-3 font-sans text-slate-900 dark:text-slate-200">Since Launch (SI)</td>
+                    <td className="p-3">{formatPct(fund.returnSinceLaunchRegular ?? fund.regReturnSinceLaunch ?? fund.regReturnSI ?? fund.returnSI)}</td>
+                    <td className="p-3">{formatPct(fund.returnSinceLaunchDirect ?? fund.dirReturnSinceLaunch ?? fund.dirReturnSI ?? (fund.planUsed === 'Direct' ? fund.returnSI : null))}</td>
                     <td className="p-3">{formatPct(fund.returnSinceLaunchBenchmarkRegular ?? fund.benchmarkReturnSinceLaunch)}</td>
                   </tr>
                   <tr className="hover:bg-slate-50 dark:hover:bg-slate-850/60 transition-colors">

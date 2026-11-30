@@ -2266,6 +2266,9 @@ class AmfiService {
       return3Yr: null,
       return5Yr: null,
       return10Yr: null,
+      returnSI: null,
+      inceptionDate: null,
+      inceptionDays: null,
       dayReturns: {},
       customDaysList: daysList,
       customDays: daysList[0] || 33,
@@ -2352,14 +2355,14 @@ class AmfiService {
     resultReturns.currentNav = VT;
     resultReturns.navDate = latestObj.date;
 
-    // Check if deep historical data (5Y, 10Y) is needed and navList is not yet verified complete from inception
+    // Check if deep historical data (5Y, 10Y, SI) is needed and navList is not yet verified complete from inception
     const codeNum = Number(schemeCode);
     const cachedEntry = this.navHistoryCache.get(codeNum);
     if (!cachedEntry || !cachedEntry.isComplete) {
       const tenYearsAgo = new Date(latestDate);
       tenYearsAgo.setFullYear(tenYearsAgo.getFullYear() - 10);
       const earliestInList = sortedNavList.length > 0 ? parseNavDate(sortedNavList[sortedNavList.length - 1].date) : null;
-      if (!earliestInList || earliestInList.getTime() > tenYearsAgo.getTime()) {
+      if (!earliestInList || earliestInList.getTime() > tenYearsAgo.getTime() || !cachedEntry?.isComplete) {
         try {
           const fullMfapiList = await this.fetchMfapiNavHistory(codeNum);
           if (fullMfapiList && fullMfapiList.length > 0) {
@@ -2424,6 +2427,22 @@ class AmfiService {
         resultReturns[key] = null;
       }
     });
+
+    // Since Inception (SI) formula return:
+    // Fixed V0 = 10 (as every fund starts at ₹10 base per user specification).
+    // VT = Current/valuation NAV.
+    // D = Days from fund inception (earliest available NAV date in history) to current valuation date.
+    // Calculated using the Day Calculation formula: calculateDayFormulaReturn(10, VT, D).
+    const earliestRecord = sortedNavList[sortedNavList.length - 1];
+    if (earliestRecord && earliestRecord.date) {
+      const d0 = parseNavDate(earliestRecord.date);
+      if (!isNaN(d0.getTime()) && latestDate.getTime() > d0.getTime()) {
+        const D_si = Math.max(1, Math.round((latestDate.getTime() - d0.getTime()) / (1000 * 60 * 60 * 24)));
+        resultReturns.returnSI = calculateDayFormulaReturn(10, VT, D_si);
+        resultReturns.inceptionDate = earliestRecord.date;
+        resultReturns.inceptionDays = D_si;
+      }
+    }
 
     // Custom Days formula returns calculated backwards from valuation date
     daysList.forEach((D) => {
@@ -2498,6 +2517,7 @@ class AmfiService {
         regReturn3Yr: reg.return3Yr,
         regReturn5Yr: reg.return5Yr,
         regReturn10Yr: reg.return10Yr,
+        regReturnSI: reg.returnSI,
         regDayReturns: reg.dayReturns,
         // Direct Plan values
         dirNav: dir.currentNav,
@@ -2507,6 +2527,7 @@ class AmfiService {
         dirReturn3Yr: dir.return3Yr,
         dirReturn5Yr: dir.return5Yr,
         dirReturn10Yr: dir.return10Yr,
+        dirReturnSI: dir.returnSI,
         dirDayReturns: dir.dayReturns,
         returnsRegular: reg,
         returnsDirect: dir
