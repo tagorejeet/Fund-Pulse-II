@@ -1,27 +1,9 @@
 import ExcelJS from 'exceljs';
+import { groupFundsForExcel, computeBlockRowHeight } from './excelGrouping.js';
 
 const FONT_FAMILY = 'Times New Roman';
 const BORDER_MEDIUM = { style: 'medium', color: { argb: 'FF000000' } };
 const BORDER_THIN = { style: 'thin', color: { argb: 'FF000000' } };
-
-const CATEGORY_ORDER = {
-  'Large Cap': 1,
-  'Mid Cap': 2,
-  'Large & Mid Cap': 3,
-  'Small Cap': 4,
-  'Multi Cap': 5,
-  'Flexi Cap': 6,
-  'Value': 7,
-  'Sectoral / Thematic': 8,
-  'ELSS': 9,
-  'Contra': 10,
-  'Dividend Yield': 11,
-  'Focused': 12,
-  'Index Funds': 13,
-  'Hybrid': 14,
-  'Debt / Liquid': 15,
-  'Other': 16
-};
 
 const parseAum = (fund) => {
   if (!fund) return null;
@@ -164,7 +146,7 @@ export const exportSipToExcel = async ({
 
   // Exact column widths
   wsOverview.columns = [
-    { width: 22 }, // Category
+    { width: 30 }, // Category
     { width: 48 }, // Scheme Name
     { width: 14 }, // AUM (Cr)
     { width: 16 }, // Current NAV (₹)
@@ -258,32 +240,23 @@ export const exportSipToExcel = async ({
   const mfResults = results.filter(r => !r.isNseIndex && r.plan !== 'Benchmark');
   const nseResults = results.filter(r => r.isNseIndex || r.plan === 'Benchmark');
 
-  // Group Mutual Funds by Category dynamically
-  const groups = {};
-  mfResults.forEach(r => {
-    const cat = r.category || 'Other';
-    if (!groups[cat]) groups[cat] = [];
-    groups[cat].push(r);
-  });
-
-  const sortedCategories = Object.keys(groups).sort((a, b) => {
-    const ordA = CATEGORY_ORDER[a] || 99;
-    const ordB = CATEGORY_ORDER[b] || 99;
-    return ordA - ordB;
-  });
+  // Group Mutual Funds by Category & Subcategory dynamically
+  const sortedGroups = groupFundsForExcel(mfResults);
 
   let currentRow = 5;
 
-  // Output each Category Block for Mutual Funds
-  sortedCategories.forEach((catName, catIdx) => {
-    const catFunds = groups[catName];
+  // Output each Category / Subcategory Block for Mutual Funds
+  sortedGroups.forEach((group, catIdx) => {
+    const catFunds = group.funds;
+    const displayCatName = group.displayLabel;
     const catStartRow = currentRow;
     const catEndRow = currentRow + catFunds.length - 1;
+    const blockRowHeight = computeBlockRowHeight(displayCatName, catFunds.length, 30);
 
     catFunds.forEach((fund, fIdx) => {
       const rowNum = catStartRow + fIdx;
       const row = wsOverview.getRow(rowNum);
-      row.height = 20;
+      row.height = blockRowHeight;
 
       // Col 2: Scheme Name (AMC is included in the scheme name)
       const nameCell = wsOverview.getCell(rowNum, 2);
@@ -352,7 +325,6 @@ export const exportSipToExcel = async ({
       wsOverview.mergeCells(catStartRow, 1, catEndRow, 1);
     }
     const catCell = wsOverview.getCell(catStartRow, 1);
-    const displayCatName = catName.endsWith('Fund') ? catName : `${catName} Fund`;
     catCell.value = displayCatName;
     catCell.font = { name: FONT_FAMILY, size: 12, bold: true, color: { argb: 'FF000000' } };
     catCell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
@@ -369,8 +341,8 @@ export const exportSipToExcel = async ({
 
     currentRow = catEndRow + 1;
 
-    // Blank separator row between categories
-    const isLastCategory = (catIdx === sortedCategories.length - 1) && (nseResults.length === 0);
+    // Blank separator row between category/subcategory tables
+    const isLastCategory = (catIdx === sortedGroups.length - 1) && (nseResults.length === 0);
     if (!isLastCategory) {
       const sepRow = wsOverview.getRow(currentRow);
       sepRow.height = 14;

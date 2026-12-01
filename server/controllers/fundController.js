@@ -169,6 +169,7 @@ const getFundById = async (req, res) => {
           displayName: scheme.displayName,
           amfiSchemeName: scheme.amfiSchemeName,
           category: scheme.category,
+          subCategoryName: scheme.subCategoryName || '',
           subCategoryId: scheme.subCategoryId,
           amcName: scheme.amcName,
           benchmark,

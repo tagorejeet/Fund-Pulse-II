@@ -500,6 +500,7 @@ function calculateFullFundSip({
     displayName: fund.displayName,
     amfiSchemeName: fund.amfiSchemeName || fund.displayName,
     category: fund.category,
+    subCategoryName: fund.subCategoryName || '',
     amcName: fund.amcName,
     plan,
     monthlySipAmount,

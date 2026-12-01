@@ -1,26 +1,14 @@
 import ExcelJS from 'exceljs';
+import {
+  groupFundsForExcel,
+  resolveFundSubCategory,
+  formatCategoryGroupLabel,
+  computeBlockRowHeight
+} from './excelGrouping.js';
 
 const FONT_FAMILY = 'Times New Roman';
 const BORDER_MEDIUM = { style: 'medium', color: { argb: 'FF000000' } };
 const BORDER_THIN = { style: 'thin', color: { argb: 'FF000000' } };
-
-const CATEGORY_ORDER = {
-  'Large Cap': 1,
-  'Mid Cap': 2,
-  'Large & Mid Cap': 3,
-  'Small Cap': 4,
-  'Multi Cap': 5,
-  'Flexi Cap': 6,
-  'Value': 7,
-  'ELSS': 8,
-  'Contra': 9,
-  'Dividend Yield': 10,
-  'Focused': 11,
-  'Index Funds': 12,
-  'Hybrid': 13,
-  'Debt / Liquid': 14,
-  'Other': 15
-};
 
 const parseAum = (fund) => {
   if (!fund) return null;
@@ -191,33 +179,24 @@ export function buildSuggestionSheetWorksheet(workbook, {
     };
   });
 
-  // Group Mutual Funds by Category dynamically
-  const groups = {};
-  funds.forEach(f => {
-    const cat = f.category || 'Other';
-    if (!groups[cat]) groups[cat] = [];
-    groups[cat].push(f);
-  });
-
-  const sortedCategories = Object.keys(groups).sort((a, b) => {
-    const ordA = CATEGORY_ORDER[a] || 99;
-    const ordB = CATEGORY_ORDER[b] || 99;
-    return ordA - ordB;
-  });
+  // Group Mutual Funds by Category & Subcategory dynamically
+  const sortedGroups = groupFundsForExcel(funds);
 
   let currentRow = 3;
 
-  // Output each Category Block
-  sortedCategories.forEach((catName, catIdx) => {
-    const catFunds = groups[catName];
+  // Output each Category / Subcategory Block
+  sortedGroups.forEach((group, catIdx) => {
+    const catFunds = group.funds;
+    const displayCatName = group.displayLabel;
     const catStartRow = currentRow;
     const catEndRow = currentRow + catFunds.length - 1;
+    const blockRowHeight = computeBlockRowHeight(displayCatName, catFunds.length, colWidths[0] || 32.75);
 
     // Output individual fund rows
     catFunds.forEach((fund, fIdx) => {
       const rowNum = catStartRow + fIdx;
       const row = ws.getRow(rowNum);
-      row.height = 20;
+      row.height = blockRowHeight;
 
       // Col 2: Scheme Name
       const nameCell = ws.getCell(rowNum, 2);
@@ -382,7 +361,6 @@ export function buildSuggestionSheetWorksheet(workbook, {
       ws.mergeCells(catStartRow, 1, catEndRow, 1);
     }
     const catCell = ws.getCell(catStartRow, 1);
-    const displayCatName = catName.endsWith('Fund') ? catName : `${catName} Fund`;
     catCell.value = displayCatName;
     catCell.font = { name: FONT_FAMILY, size: 12, bold: true, color: { argb: 'FF000000' } };
     catCell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
@@ -400,8 +378,8 @@ export function buildSuggestionSheetWorksheet(workbook, {
 
     currentRow = catEndRow + 1;
 
-    // Blank separator row between categories
-    const isLastCategory = (catIdx === sortedCategories.length - 1) && (!nseIndices || nseIndices.length === 0);
+    // Blank separator row between category/subcategory tables
+    const isLastCategory = (catIdx === sortedGroups.length - 1) && (!nseIndices || nseIndices.length === 0);
     if (!isLastCategory) {
       const sepRow = ws.getRow(currentRow);
       sepRow.height = 14;
@@ -705,7 +683,7 @@ export function buildCombinedSummaryWorksheet(workbook, funds = [], indices = []
   const totalCols = headers.length;
   ws.columns = [
     { width: 16 },
-    { width: 22 },
+    { width: 32 },
     { width: 48 },
     { width: 20 },
     { width: 12 },
@@ -754,14 +732,17 @@ export function buildCombinedSummaryWorksheet(workbook, funds = [], indices = []
 
   let currentRow = 3;
 
-  // Add Mutual Funds
-  funds.forEach(fund => {
+  // Add Mutual Funds (sorted by category & subcategory)
+  const orderedSummaryFunds = groupFundsForExcel(funds).flatMap(g => g.funds);
+  orderedSummaryFunds.forEach(fund => {
     const row = ws.getRow(currentRow);
     row.height = 20;
     const aum = parseAum(fund);
+    const subCat = resolveFundSubCategory(fund);
+    const catDisplay = subCat ? formatCategoryGroupLabel(fund.category, subCat) : (fund.category || 'N/A');
     const rowData = [
       'Mutual Fund',
-      fund.category || 'N/A',
+      catDisplay,
       fund.displayName || fund.schemeName || 'N/A',
       aum !== null ? aum : '-',
       parsePct(fund.return1Yr),
