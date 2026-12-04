@@ -5,6 +5,17 @@
 const amfiService = require('../services/amfiService');
 const logger = require('../utils/logger');
 
+const getIstTodayStartMs = () => {
+  try {
+    const istTodayStr = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+    return amfiService.parseNavDate(istTodayStr).getTime();
+  } catch (e) {
+    const d = new Date();
+    d.setHours(0, 0, 0, 0);
+    return d.getTime();
+  }
+};
+
 /**
  * GET /api/funds
  * Returns paginated schemes with optional category, search, and plan selection
@@ -15,10 +26,8 @@ const getFunds = async (req, res) => {
     let resolvedAsOfDate = asOfDate || calculationDate || date || null;
     if (resolvedAsOfDate) {
       const targetTime = amfiService.parseNavDate(resolvedAsOfDate).getTime();
-      const todayEnd = new Date();
-      todayEnd.setHours(23, 59, 59, 999);
-      // If requested date is today or future, treat as current valuation to fetch latest market data without backdating
-      if (targetTime >= todayEnd.getTime() - 24 * 3600 * 1000) {
+      // If requested date is today (IST) or future, treat as current valuation to fetch latest market data without backdating
+      if (targetTime >= getIstTodayStartMs()) {
         resolvedAsOfDate = null;
       }
     }
@@ -81,10 +90,8 @@ const getBatchFunds = async (req, res) => {
     let resolvedAsOfDate = asOfDate || calculationDate || date || null;
     if (resolvedAsOfDate) {
       const targetTime = amfiService.parseNavDate(resolvedAsOfDate).getTime();
-      const todayEnd = new Date();
-      todayEnd.setHours(23, 59, 59, 999);
-      // If requested date is today or future, treat as current valuation to fetch latest market data without backdating
-      if (targetTime >= todayEnd.getTime() - 24 * 3600 * 1000) {
+      // If requested date is today (IST) or future, treat as current valuation to fetch latest market data without backdating
+      if (targetTime >= getIstTodayStartMs()) {
         resolvedAsOfDate = null;
       }
     }
@@ -128,14 +135,14 @@ const getFundById = async (req, res) => {
     const { id } = req.params;
     const { plan = 'regular', days, customDays, startDate, endDate, asOfDate, calculationDate, date } = req.query;
     let resolvedAsOfDate = asOfDate || calculationDate || date || null;
-    if (resolvedAsOfDate && amfiService.reportDate) {
+    if (resolvedAsOfDate) {
       const targetTime = amfiService.parseNavDate(resolvedAsOfDate).getTime();
-      const reportTime = amfiService.parseNavDate(amfiService.reportDate).getTime();
-      if (targetTime >= reportTime) {
-        resolvedAsOfDate = amfiService.reportDate;
+      if (targetTime >= getIstTodayStartMs()) {
+        resolvedAsOfDate = null;
       }
     }
 
+    await amfiService.initializeMasterRegistry();
     const scheme = amfiService.schemeMap.get(id);
 
     if (!scheme) {

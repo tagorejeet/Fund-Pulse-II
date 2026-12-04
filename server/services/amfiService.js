@@ -486,6 +486,8 @@ class AmfiService {
     this.lastUpdated = new Date().toISOString();
     this.isInitialized = false;
     this.inFlightInitPromise = null;
+    this.lastNavAllFetchAt = 0;
+    this._inFlightNavAllRefresh = null;
     this.inFlightPortalPromises = new Map();
     this.completedDateWindows = new Set();
     this.failedDateWindows = new Map(); // windowKey -> timestamp of failure (cooldown circuit breaker)
@@ -747,6 +749,8 @@ class AmfiService {
           const list = json.data || [];
           if (list.length > 0) {
             const entries = [];
+            let mismatchedCount = 0;
+            let verifiedCount = 0;
             list.forEach(item => {
               if (item.schemeName) {
                 const rawAum = (item.dailyAUM !== null && item.dailyAUM !== undefined && item.dailyAUM !== '')
@@ -755,6 +759,15 @@ class AmfiService {
                     ? item.preMonthAvgAUM
                     : item.preMonthAUM);
                 const parsedAum = (rawAum !== null && rawAum !== undefined && rawAum !== '' && !isNaN(Number(rawAum))) ? Number(rawAum) : null;
+                const rawNavDate = item.navDate ? String(item.navDate).trim() : '';
+                const parsedItemNavDate = rawNavDate ? parseNavDate(rawNavDate) : null;
+                const actualNavDate = (parsedItemNavDate && !isNaN(parsedItemNavDate.getTime()) && parsedItemNavDate.getTime() > 0)
+                  ? formatAmfiDate(parsedItemNavDate)
+                  : null;
+                const navDateVerified = Boolean(actualNavDate && actualNavDate === dateStr);
+                if (actualNavDate && actualNavDate !== dateStr) mismatchedCount++;
+                if (navDateVerified) verifiedCount++;
+
                 entries.push({
                   rawName: item.schemeName,
                   cleanName: cleanSchemeName(item.schemeName),
@@ -762,7 +775,8 @@ class AmfiService {
                   benchmark: item.benchmark ? String(item.benchmark).trim() : 'N/A',
                   riskometerScheme: item.riskometerScheme ? String(item.riskometerScheme).trim() : 'N/A',
                   riskometerBenchmark: item.riskometerBenchmark ? String(item.riskometerBenchmark).trim() : 'N/A',
-                  navDate: item.navDate ? String(item.navDate) : dateStr,
+                  navDate: actualNavDate || dateStr,
+                  navDateVerified,
                   navRegular: item.navRegular ? Number(item.navRegular) : null,
                   navDirect: item.navDirect ? Number(item.navDirect) : null,
                   preNavRegular: item.preNavRegular ? Number(item.preNavRegular) : null,
@@ -784,10 +798,15 @@ class AmfiService {
             });
 
             if (entries.length > 0) {
-              this.historicalAumCache.set(cacheKey, entries);
-              if (!this.historicalAumFetchedAt) this.historicalAumFetchedAt = new Map();
-              this.historicalAumFetchedAt.set(cacheKey, Date.now());
-              this.scheduleHistAumCacheSave();
+              // If AMFI returned an older fallback date for the requested dateStr, do not pollute dateStr's cache
+              if (verifiedCount > 0 || mismatchedCount === 0) {
+                this.historicalAumCache.set(cacheKey, entries);
+                if (!this.historicalAumFetchedAt) this.historicalAumFetchedAt = new Map();
+                this.historicalAumFetchedAt.set(cacheKey, Date.now());
+                this.scheduleHistAumCacheSave();
+              } else {
+                logger.warn(`AMFI Fund Performance returned mismatched date (${entries[0]?.navDate}) when querying ${dateStr}; skipping cache for ${cacheKey}.`);
+              }
               return entries;
             }
           }
@@ -848,16 +867,12 @@ class AmfiService {
       resolvedDate = targetFormatted;
     }
 
-    // 2. Check if targetDate is today or after group reportDate
+    // 2. Check group reportDate as probe upper bound (never assume fundperformance matches NAVAll.txt without probing)
     const groupReportDate = this.getGroupNavDate(schemes[0]?.category) || this.reportDate;
     const reportDateTime = groupReportDate ? parseNavDate(groupReportDate).getTime() : 0;
     const isCurrentOrFuture = parsedDate.getTime() >= reportDateTime;
 
-    if (!resolvedDate && isCurrentOrFuture && groupReportDate) {
-      resolvedDate = groupReportDate;
-    }
-
-    // 3. Fast probe candidate dates (max 4 days rollback, 2000ms timeout)
+    // 3. Fast probe candidate dates (max 4 days rollback, 4000ms timeout)
     if (!resolvedDate) {
       const probeStartDate = (isCurrentOrFuture && groupReportDate) ? parseNavDate(groupReportDate) : parsedDate;
       for (let offset = 0; offset <= 4; offset++) {
@@ -891,7 +906,13 @@ class AmfiService {
           if (probeRes.ok) {
             const json = await probeRes.json();
             if (json.data && json.data.length >= 10) {
-              resolvedDate = candStr;
+              const firstRawDate = json.data[0]?.navDate ? String(json.data[0].navDate).trim() : '';
+              const firstParsed = firstRawDate ? parseNavDate(firstRawDate) : null;
+              const actualFirstDate = (firstParsed && !isNaN(firstParsed.getTime()) && firstParsed.getTime() > 0)
+                ? formatAmfiDate(firstParsed)
+                : null;
+              // If AMFI returned an older actual navDate, adopt actualFirstDate so AUM and date match AMFI truth
+              resolvedDate = actualFirstDate || candStr;
               break;
             }
           }
@@ -1023,16 +1044,21 @@ class AmfiService {
       };
     }
 
-    // Graceful fallback: If network times out, immediately return schemes' cached amfiMatch
+    // Graceful fallback: If network times out, return cached AUM/metadata ONLY (never fake historical navDate/NAV)
     const fallbackMap = new Map();
     schemes.forEach(s => {
       if (s.amfiMatch) {
-        fallbackMap.set(s.id, s.amfiMatch);
+        fallbackMap.set(s.id, {
+          ...s.amfiMatch,
+          navDateVerified: false,
+          navRegular: null,
+          navDirect: null
+        });
       }
     });
     return {
       map: fallbackMap,
-      effectiveDate: this.reportDate || targetFormatted
+      effectiveDate: null
     };
   }
 
@@ -1261,7 +1287,7 @@ class AmfiService {
             }
 
             const cacheAgeMs = Date.now() - new Date(parsed.savedAt || 0).getTime();
-            const isStale = cacheAgeMs >= 24 * 60 * 60 * 1000;
+            const isStale = cacheAgeMs >= 2 * 60 * 60 * 1000;
 
             if (!isStale) {
               logger.info(`Using warm AMFI AUM disk cache with ${parsed.entries.length} schemes (saved ${Math.round(cacheAgeMs / 60000)}m ago).`);
@@ -1348,7 +1374,12 @@ class AmfiService {
             if (res.ok) {
               const json = await res.json();
               if (json.data && json.data.length >= 10) {
-                resolvedDate = dateStr;
+                const firstRawDate = json.data[0]?.navDate ? String(json.data[0].navDate).trim() : '';
+                const firstParsed = firstRawDate ? parseNavDate(firstRawDate) : null;
+                const actualFirstDate = (firstParsed && !isNaN(firstParsed.getTime()) && firstParsed.getTime() > 0)
+                  ? formatAmfiDate(firstParsed)
+                  : null;
+                resolvedDate = actualFirstDate || dateStr;
                 break;
               }
             }
@@ -1391,12 +1422,19 @@ class AmfiService {
                           ? item.preMonthAvgAUM
                           : item.preMonthAUM);
                       const parsedAum = (rawAum !== null && rawAum !== undefined && rawAum !== '' && !isNaN(Number(rawAum))) ? Number(rawAum) : null;
+                      const rawNavDate = item.navDate ? String(item.navDate).trim() : '';
+                      const parsedItemNavDate = rawNavDate ? parseNavDate(rawNavDate) : null;
+                      const actualNavDate = (parsedItemNavDate && !isNaN(parsedItemNavDate.getTime()) && parsedItemNavDate.getTime() > 0)
+                        ? formatAmfiDate(parsedItemNavDate)
+                        : null;
                       collectedMap.set(item.schemeName, {
                         rawName: item.schemeName,
                         cleanName: cleanSchemeName(item.schemeName),
                         dailyAUM: parsedAum,
                         benchmark: item.benchmark ? String(item.benchmark).trim() : 'N/A',
                         riskometerScheme: item.riskometerScheme ? String(item.riskometerScheme).trim() : 'N/A',
+                        navDate: actualNavDate || dateStr,
+                        navDateVerified: Boolean(actualNavDate && actualNavDate === dateStr),
                         navRegular: item.navRegular ? Number(item.navRegular) : null,
                         navDirect: item.navDirect ? Number(item.navDirect) : null
                       });
@@ -1454,6 +1492,66 @@ class AmfiService {
   }
 
   /**
+   * Ensures live NAVAll.txt & AUM caches are checked for updates if older than 15 minutes.
+   * Rebuilds masterSchemes and clears computedCache immediately when AMFI publishes a newer file.
+   */
+  async ensureFreshMarketData() {
+    await this.initializeMasterRegistry();
+    const NAVALL_FRESH_TTL_MS = 15 * 60 * 1000;
+    if (Date.now() - (this.lastNavAllFetchAt || 0) < NAVALL_FRESH_TTL_MS) {
+      return;
+    }
+
+    if (this._inFlightNavAllRefresh) {
+      return this._inFlightNavAllRefresh;
+    }
+
+    this._inFlightNavAllRefresh = (async () => {
+      try {
+        const res = await fetch('https://www.amfiindia.com/spages/NAVAll.txt', {
+          headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' },
+          signal: AbortSignal.timeout(7000)
+        });
+        this.lastNavAllFetchAt = Date.now();
+        if (!res.ok) return;
+
+        const freshText = await res.text();
+        if (!freshText || freshText.length <= 1000) return;
+
+        let prevText = '';
+        if (fs.existsSync(NAVALL_CACHE_FILE)) {
+          try {
+            prevText = fs.readFileSync(NAVALL_CACHE_FILE, 'utf-8');
+          } catch (e) {}
+        }
+
+        const freshDate = this.extractLatestMarketDateFromNavAll(freshText);
+        const hasNewDate = Boolean(freshDate && (!this.reportDate || parseNavDate(freshDate).getTime() > parseNavDate(this.reportDate).getTime()));
+        const hasChangedContent = freshText !== prevText;
+
+        if (hasNewDate || hasChangedContent) {
+          if (!fs.existsSync(CACHE_DIR)) fs.mkdirSync(CACHE_DIR, { recursive: true });
+          fs.writeFileSync(NAVALL_CACHE_FILE, freshText, 'utf-8');
+          this.computedCache.clear();
+          this.clearRecentHistoricalAumCache(5);
+          this.isInitialized = false;
+          this.inFlightInitPromise = null;
+          await this.initializeMasterRegistry(false);
+          logger.info(`Live sync: Updated AMFI NAVAll.txt & rebuilt master registry (Effective Date: ${this.reportDate}).`);
+        }
+      } catch (err) {
+        // Cooldown for 5 minutes on offline/network errors so local/sandbox calls do not retry every request
+        this.lastNavAllFetchAt = Date.now() - (10 * 60 * 1000);
+        logger.warn(`Auto-freshness NAVAll.txt check notice: ${err.message}`);
+      } finally {
+        this._inFlightNavAllRefresh = null;
+      }
+    })();
+
+    return this._inFlightNavAllRefresh;
+  }
+
+  /**
    * Initialize and build the master index of all Indian Mutual Fund schemes with real AMFI AUM
    */
   async initializeMasterRegistry(force = false) {
@@ -1471,59 +1569,49 @@ class AmfiService {
         // 1. Fetch live AMFI AUM dataset across all categories (force live refresh if requested)
         const amfiList = await this.fetchAmfiLiveAumData(!force, force);
 
-        // 2. Fetch full master scheme directory directly from official AMFI NAVAll.txt with instant disk cache fast-boot
+        // 2. Fetch full master scheme directory directly from official AMFI NAVAll.txt
         let text = '';
-        if (force) {
+        let loadedFromFreshNetwork = false;
+        let cacheAgeMs = Infinity;
+        if (fs.existsSync(NAVALL_CACHE_FILE)) {
           try {
-            logger.info('Manual refresh: Fetching fresh NAVAll.txt synchronously from AMFI...');
+            const stat = fs.statSync(NAVALL_CACHE_FILE);
+            cacheAgeMs = Date.now() - stat.mtimeMs;
+          } catch (e) {}
+        }
+
+        const shouldFetchLiveNavAll = force || !fs.existsSync(NAVALL_CACHE_FILE) || cacheAgeMs >= 15 * 60 * 1000;
+        if (shouldFetchLiveNavAll) {
+          try {
+            logger.info(`${force ? 'Manual refresh' : 'Stale disk cache'}: Fetching fresh NAVAll.txt synchronously from AMFI...`);
             const res = await fetch('https://www.amfiindia.com/spages/NAVAll.txt', {
               headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' },
-              signal: AbortSignal.timeout(20000)
+              signal: AbortSignal.timeout(force ? 20000 : 8000)
             });
             if (res.ok) {
               const freshText = await res.text();
               if (freshText && freshText.length > 1000) {
                 text = freshText;
+                loadedFromFreshNetwork = true;
+                this.lastNavAllFetchAt = Date.now();
                 if (!fs.existsSync(CACHE_DIR)) fs.mkdirSync(CACHE_DIR, { recursive: true });
                 fs.writeFileSync(NAVALL_CACHE_FILE, freshText, 'utf-8');
-                logger.info('Manual refresh: Successfully persisted fresh NAVAll.txt to disk cache.');
+                logger.info('Successfully persisted fresh NAVAll.txt to disk cache.');
               }
             }
-          } catch (forceErr) {
-            logger.warn(`Could not force live fetch NAVAll.txt: ${forceErr.message}. Falling back to disk cache.`);
+          } catch (fetchErr) {
+            this.lastNavAllFetchAt = Date.now() - (10 * 60 * 1000);
+            logger.warn(`Could not live fetch NAVAll.txt (${fetchErr.message}). Falling back to disk cache.`);
           }
         }
 
         if (!text && fs.existsSync(NAVALL_CACHE_FILE)) {
           try {
             text = fs.readFileSync(NAVALL_CACHE_FILE, 'utf-8');
+            if (!loadedFromFreshNetwork && cacheAgeMs < 15 * 60 * 1000) {
+              this.lastNavAllFetchAt = Date.now() - cacheAgeMs;
+            }
             logger.info(`Fast-boot: Loaded master scheme list from disk cache (${NAVALL_CACHE_FILE}).`);
-            
-            // Check for newer NAVAll.txt in background without blocking server boot
-            setTimeout(async () => {
-              try {
-                const res = await fetch('https://www.amfiindia.com/spages/NAVAll.txt', {
-                  headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' },
-                  signal: AbortSignal.timeout(15000)
-                });
-                if (res.ok) {
-                  const freshText = await res.text();
-                  if (freshText && freshText.length > 1000) {
-                    if (!fs.existsSync(CACHE_DIR)) fs.mkdirSync(CACHE_DIR, { recursive: true });
-                    fs.writeFileSync(NAVALL_CACHE_FILE, freshText, 'utf-8');
-                    logger.info('Background update: Persisted fresh NAVAll.txt from AMFI to disk cache.');
-
-                    const bgLatestDate = this.extractLatestMarketDateFromNavAll(freshText);
-                    if (bgLatestDate && (!this.reportDate || parseNavDate(bgLatestDate).getTime() > parseNavDate(this.reportDate).getTime())) {
-                      this.reportDate = bgLatestDate;
-                      logger.info(`Background update: Advanced AMFI reportDate to ${bgLatestDate}`);
-                    }
-                  }
-                }
-              } catch (bgErr) {
-                logger.warn(`Background NAVAll.txt refresh notice: ${bgErr.message}`);
-              }
-            }, 5000);
           } catch (readErr) {
             logger.warn(`Could not read cached NAVAll.txt: ${readErr.message}`);
           }
@@ -1756,10 +1844,14 @@ class AmfiService {
           // Check if this scheme code already belongs to an existing item (e.g. from allowlist)
           if (codeToItemMap.has(code)) {
             const existing = codeToItemMap.get(code);
-            if (isDirect && !existing.directSchemeCode) {
-              existing.directSchemeCode = code;
-            } else if (!isDirect && !existing.regularSchemeCode) {
-              existing.regularSchemeCode = code;
+            if (isDirect) {
+              if (!existing.directSchemeCode) existing.directSchemeCode = code;
+              if (s.currentNav) existing.navDirect = s.currentNav;
+              if (s.navDate) existing.navDateDirect = s.navDate;
+            } else {
+              if (!existing.regularSchemeCode) existing.regularSchemeCode = code;
+              if (s.currentNav) existing.navRegular = s.currentNav;
+              if (s.navDate) existing.navDateRegular = s.navDate;
             }
             return;
           }
@@ -1813,6 +1905,8 @@ class AmfiService {
               riskometerScheme: match ? match.riskometerScheme : 'N/A',
               navRegular: isDirect ? null : (s.currentNav || null),
               navDirect: isDirect ? (s.currentNav || null) : null,
+              navDateRegular: isDirect ? null : (s.navDate || null),
+              navDateDirect: isDirect ? (s.navDate || null) : null,
               amfiMatch: match || null
             };
 
@@ -1832,14 +1926,27 @@ class AmfiService {
               existing.subCategoryName = subCatName;
             }
             if (!existing.amfiMatch) existing.amfiMatch = findAmfiMatch(baseName);
-            if (isDirect && !existing.directSchemeCode) {
-              existing.directSchemeCode = code;
-              if (!existing.navDirect && s.currentNav) existing.navDirect = s.currentNav;
-              codeToItemMap.set(code, existing);
-            } else if (!isDirect && !existing.regularSchemeCode) {
-              existing.regularSchemeCode = code;
-              if (!existing.navRegular && s.currentNav) existing.navRegular = s.currentNav;
-              codeToItemMap.set(code, existing);
+            const entryOption = determineSchemeOption(baseName);
+            if (!existing.schemeOption || existing.schemeOption === entryOption) {
+              if (isDirect) {
+                if (!existing.directSchemeCode) {
+                  existing.directSchemeCode = code;
+                  codeToItemMap.set(code, existing);
+                }
+                if (existing.directSchemeCode === code) {
+                  if (s.currentNav) existing.navDirect = s.currentNav;
+                  if (s.navDate) existing.navDateDirect = s.navDate;
+                }
+              } else {
+                if (!existing.regularSchemeCode) {
+                  existing.regularSchemeCode = code;
+                  codeToItemMap.set(code, existing);
+                }
+                if (existing.regularSchemeCode === code) {
+                  if (s.currentNav) existing.navRegular = s.currentNav;
+                  if (s.navDate) existing.navDateRegular = s.navDate;
+                }
+              }
             }
           }
         });
@@ -2382,21 +2489,45 @@ class AmfiService {
     // Ensure navList is strictly sorted descending by date (newest first)
     let sortedNavList = [...navList].sort((a, b) => parseNavDate(b.date).getTime() - parseNavDate(a.date).getTime());
 
-    // Inject official ground-truth NAV from histMatch if available
-    if (histMatch) {
-      const matchNav = isDirect ? (histMatch.navDirect || histMatch.navRegular) : (histMatch.navRegular || histMatch.navDirect);
-      const matchDateStr = histMatch.navDate || (asOfDate ? formatAmfiDate(parseNavDate(asOfDate)) : null);
-      if (matchNav && matchDateStr && !isNaN(Number(matchNav))) {
-        const matchTime = parseNavDate(matchDateStr).getTime();
-        const existingIdx = sortedNavList.findIndex(item => parseNavDate(item.date).getTime() === matchTime);
-        if (existingIdx >= 0) {
-          sortedNavList[existingIdx] = { date: matchDateStr, nav: Number(matchNav) };
-        } else {
-          sortedNavList.push({ date: matchDateStr, nav: Number(matchNav) });
-          sortedNavList.sort((a, b) => parseNavDate(b.date).getTime() - parseNavDate(a.date).getTime());
+    // Helper: inserts an anchor NAV ONLY when that date is missing from MFAPI history (never overwrites verified NAVs)
+    const mergeMissingAnchorNav = (list) => {
+      let modified = false;
+      const tryInsert = (dateStr, navVal) => {
+        if (!dateStr || navVal === null || navVal === undefined || isNaN(Number(navVal))) return;
+        const dObj = parseNavDate(dateStr);
+        const dTime = dObj.getTime();
+        if (isNaN(dTime) || dTime <= 0) return;
+        if (asOfDate) {
+          const targetValTime = parseNavDate(asOfDate).getTime();
+          if (!isNaN(targetValTime) && targetValTime > 0 && dTime > targetValTime) return;
         }
+        const normalizedDate = formatAmfiDate(dObj);
+        const existingIdx = list.findIndex(item => parseNavDate(item.date).getTime() === dTime);
+        if (existingIdx < 0) {
+          list.push({ date: normalizedDate, nav: Number(navVal) });
+          modified = true;
+        }
+      };
+
+      // 1. Official NAVAll.txt live anchor for this scheme
+      const navAllVal = isDirect ? scheme.navDirect : scheme.navRegular;
+      const navAllDate = isDirect ? scheme.navDateDirect : scheme.navDateRegular;
+      if (navAllDate && navAllVal) {
+        tryInsert(navAllDate, navAllVal);
       }
-    }
+
+      // 2. Verified AMFI Fund Performance anchor (only if AMFI returned a matching navDate and date is missing)
+      if (histMatch && histMatch.navDateVerified === true && histMatch.navDate) {
+        const matchNav = isDirect ? (histMatch.navDirect || histMatch.navRegular) : (histMatch.navRegular || histMatch.navDirect);
+        tryInsert(histMatch.navDate, matchNav);
+      }
+
+      if (modified) {
+        list.sort((a, b) => parseNavDate(b.date).getTime() - parseNavDate(a.date).getTime());
+      }
+    };
+
+    mergeMissingAnchorNav(sortedNavList);
 
     // Determine anchor valuation NAV (latest or as-of-date)
     let latestObj = sortedNavList[0];
@@ -2415,11 +2546,14 @@ class AmfiService {
     }
 
     if (!latestObj) {
-      const fallbackNav = (histMatch && (isDirect ? histMatch.navDirect : histMatch.navRegular))
+      const verifiedHistNav = (histMatch && histMatch.navDateVerified === true)
         ? (isDirect ? histMatch.navDirect : histMatch.navRegular)
-        : (isDirect ? scheme.navDirect : scheme.navRegular);
+        : null;
+      const fallbackNav = verifiedHistNav || (!asOfDate ? (isDirect ? scheme.navDirect : scheme.navRegular) : null);
       resultReturns.currentNav = fallbackNav;
-      resultReturns.navDate = histMatch?.navDate || (asOfDate ? formatAmfiDate(parseNavDate(asOfDate)) : this.reportDate);
+      resultReturns.navDate = (verifiedHistNav && histMatch?.navDate)
+        ? histMatch.navDate
+        : (asOfDate ? formatAmfiDate(parseNavDate(asOfDate)) : this.reportDate);
       return resultReturns;
     }
 
@@ -2441,20 +2575,7 @@ class AmfiService {
           const fullMfapiList = await this.fetchMfapiNavHistory(codeNum);
           if (fullMfapiList && fullMfapiList.length > 0) {
             sortedNavList = [...fullMfapiList].sort((a, b) => parseNavDate(b.date).getTime() - parseNavDate(a.date).getTime());
-            if (histMatch) {
-              const matchNav = isDirect ? (histMatch.navDirect || histMatch.navRegular) : (histMatch.navRegular || histMatch.navDirect);
-              const matchDateStr = histMatch.navDate || (asOfDate ? formatAmfiDate(parseNavDate(asOfDate)) : null);
-              if (matchNav && matchDateStr && !isNaN(Number(matchNav))) {
-                const matchTime = parseNavDate(matchDateStr).getTime();
-                const existingIdx = sortedNavList.findIndex(item => parseNavDate(item.date).getTime() === matchTime);
-                if (existingIdx >= 0) {
-                  sortedNavList[existingIdx] = { date: matchDateStr, nav: Number(matchNav) };
-                } else {
-                  sortedNavList.push({ date: matchDateStr, nav: Number(matchNav) });
-                  sortedNavList.sort((a, b) => parseNavDate(b.date).getTime() - parseNavDate(a.date).getTime());
-                }
-              }
-            }
+            mergeMissingAnchorNav(sortedNavList);
             if (asOfDate) {
               const targetValDate = parseNavDate(asOfDate);
               const found = sortedNavList.find(item => parseNavDate(item.date).getTime() <= targetValDate.getTime());
@@ -2720,7 +2841,11 @@ class AmfiService {
    * Get filtered and paginated schemes with calculated returns
    */
   async getFunds({ category = 'all', subCategory = 'all', search = '', plan = 'regular', option = 'growth', page = 1, limit = 50, days, customDays = '33,50,67', startDate = null, endDate = null, asOfDate = null }) {
-    await this.initializeMasterRegistry();
+    if (!asOfDate) {
+      await this.ensureFreshMarketData();
+    } else {
+      await this.initializeMasterRegistry();
+    }
 
     const daysParam = days || customDays;
     const daysList = parseDaysList(daysParam);
@@ -2788,22 +2913,29 @@ class AmfiService {
 
         const computedNavTime = computed.navDate ? parseNavDate(computed.navDate).getTime() : 0;
         const histNavTime = histMatch?.navDate ? parseNavDate(histMatch.navDate).getTime() : 0;
+        const asOfTime = asOfDate ? parseNavDate(asOfDate).getTime() : 0;
+        const allowHistNavOverride = Boolean(
+          histMatch &&
+          histMatch.navDateVerified === true &&
+          histNavTime > computedNavTime &&
+          (!asOfDate || !asOfTime || histNavTime <= asOfTime)
+        );
 
         let navRegular = null;
         let navDirect = null;
         let currentNav = null;
         let navDate = null;
 
-        if (histMatch && histNavTime > computedNavTime) {
+        if (allowHistNavOverride) {
           navRegular = histMatch.navRegular || computed.regNav || scheme.navRegular || null;
           navDirect = histMatch.navDirect || computed.dirNav || scheme.navDirect || null;
           currentNav = isDir ? (navDirect || navRegular) : (navRegular || navDirect);
           navDate = histMatch.navDate;
         } else {
-          navRegular = computed.regNav || (isDir ? null : computed.currentNav) || histMatch?.navRegular || scheme.navRegular || null;
-          navDirect = computed.dirNav || (isDir ? computed.currentNav : null) || histMatch?.navDirect || scheme.navDirect || null;
+          navRegular = computed.regNav || (isDir ? null : computed.currentNav) || (histMatch?.navDateVerified ? histMatch.navRegular : null) || (!asOfDate ? scheme.navRegular : null);
+          navDirect = computed.dirNav || (isDir ? computed.currentNav : null) || (histMatch?.navDateVerified ? histMatch.navDirect : null) || (!asOfDate ? scheme.navDirect : null);
           currentNav = computed.currentNav || (isDir ? (navDirect || navRegular) : (navRegular || navDirect));
-          navDate = computed.navDate || histMatch?.navDate || histAumRes?.effectiveDate || this.reportDate;
+          navDate = computed.navDate || (histMatch?.navDateVerified ? histMatch.navDate : null) || histAumRes?.effectiveDate || this.reportDate;
         }
 
         return {
@@ -2917,7 +3049,11 @@ class AmfiService {
    * Get Batch Funds for Custom Fund List (grouped category-wise and sorted alphabetically)
    */
   async getBatchFunds({ ids = [], plan = 'regular', days, customDays = '33,50,67', startDate = null, endDate = null, asOfDate = null }) {
-    await this.initializeMasterRegistry();
+    if (!asOfDate) {
+      await this.ensureFreshMarketData();
+    } else {
+      await this.initializeMasterRegistry();
+    }
 
     const daysParam = days || customDays;
     const daysList = parseDaysList(daysParam);
@@ -2974,22 +3110,29 @@ class AmfiService {
 
         const computedNavTime = computed.navDate ? parseNavDate(computed.navDate).getTime() : 0;
         const histNavTime = histMatch?.navDate ? parseNavDate(histMatch.navDate).getTime() : 0;
+        const asOfTime = asOfDate ? parseNavDate(asOfDate).getTime() : 0;
+        const allowHistNavOverride = Boolean(
+          histMatch &&
+          histMatch.navDateVerified === true &&
+          histNavTime > computedNavTime &&
+          (!asOfDate || !asOfTime || histNavTime <= asOfTime)
+        );
 
         let navRegular = null;
         let navDirect = null;
         let currentNav = null;
         let navDate = null;
 
-        if (histMatch && histNavTime > computedNavTime) {
+        if (allowHistNavOverride) {
           navRegular = histMatch.navRegular || computed.regNav || scheme.navRegular || null;
           navDirect = histMatch.navDirect || computed.dirNav || scheme.navDirect || null;
           currentNav = isDir ? (navDirect || navRegular) : (navRegular || navDirect);
           navDate = histMatch.navDate;
         } else {
-          navRegular = computed.regNav || (isDir ? null : computed.currentNav) || histMatch?.navRegular || scheme.navRegular || null;
-          navDirect = computed.dirNav || (isDir ? computed.currentNav : null) || histMatch?.navDirect || scheme.navDirect || null;
+          navRegular = computed.regNav || (isDir ? null : computed.currentNav) || (histMatch?.navDateVerified ? histMatch.navRegular : null) || (!asOfDate ? scheme.navRegular : null);
+          navDirect = computed.dirNav || (isDir ? computed.currentNav : null) || (histMatch?.navDateVerified ? histMatch.navDirect : null) || (!asOfDate ? scheme.navDirect : null);
           currentNav = computed.currentNav || (isDir ? (navDirect || navRegular) : (navRegular || navDirect));
-          navDate = computed.navDate || histMatch?.navDate || histAumRes?.effectiveDate || this.reportDate;
+          navDate = computed.navDate || (histMatch?.navDateVerified ? histMatch.navDate : null) || histAumRes?.effectiveDate || this.reportDate;
         }
 
         return {

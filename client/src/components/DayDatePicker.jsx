@@ -12,8 +12,15 @@ const DayDatePicker = ({
   onApplyCustomDays,
   meta
 }) => {
-  // Format today's date YYYY-MM-DD
-  const todayStr = new Date().toISOString().split('T')[0];
+  // Format today's date YYYY-MM-DD (IST-aware)
+  const todayStr = (() => {
+    try {
+      return new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+    } catch (e) {
+      const d = new Date();
+      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    }
+  })();
 
   // Local draft of custom days list
   const [days, setDays] = useState(customDaysList || [33, 50, 67]);

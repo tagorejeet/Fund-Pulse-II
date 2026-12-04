@@ -62,6 +62,15 @@ const DEFAULT_SUGGESTION_IDS = [
   'union-innovation-opportunity-growth'
 ];
 
+export const getTodayIso = () => {
+  try {
+    return new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+  } catch (e) {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  }
+};
+
 export const formatAmfiDateToIso = (dateStr) => {
   if (!dateStr || typeof dateStr !== 'string') return null;
   const trimmed = dateStr.trim();
@@ -151,11 +160,12 @@ export function App() {
   }, [debouncedSearchQuery]);
 
   // Custom Day Period State (persisted to localStorage)
-  const todayStr = useMemo(() => new Date().toISOString().split('T')[0], []);
+  const todayStr = useMemo(() => getTodayIso(), []);
   const getDefaultStartDate = useCallback((days) => {
-    const d = new Date();
+    const [y, m, day] = getTodayIso().split('-').map(Number);
+    const d = new Date(y, m - 1, day);
     d.setDate(d.getDate() - days);
-    return d.toISOString().split('T')[0];
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   }, []);
 
   const [customDaysList, setCustomDaysList] = useState(() => {
@@ -180,19 +190,16 @@ export function App() {
     return 33;
   });
 
-  const [calculationDate, setCalculationDate] = useState(() => {
-    return new Date().toISOString().split('T')[0];
-  });
+  const [calculationDate, setCalculationDate] = useState(() => getTodayIso());
 
   const [startDate, setStartDate] = useState(() => {
-    const d = new Date();
+    const [y, m, day] = getTodayIso().split('-').map(Number);
+    const d = new Date(y, m - 1, day);
     d.setDate(d.getDate() - 33);
-    return d.toISOString().split('T')[0];
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   });
 
-  const [endDate, setEndDate] = useState(() => {
-    return new Date().toISOString().split('T')[0];
-  });
+  const [endDate, setEndDate] = useState(() => getTodayIso());
 
   // Clear legacy active tab and stale date storage so startup/reload always defaults to current date and Suggestion Sheet
   useEffect(() => {
@@ -484,15 +491,6 @@ export function App() {
         lastUpdated: res.data.lastUpdated,
         isCached: res.data.isCached
       });
-
-      // If user hasn't explicitly picked a date, auto-sync calculationDate to the latest available AMFI market date
-      if (!isDateManuallyChangedRef.current && effectiveReportDate) {
-        const resolvedIso = formatAmfiDateToIso(effectiveReportDate);
-        if (resolvedIso && resolvedIso !== calculationDate) {
-          setCalculationDate(resolvedIso);
-          setEndDate(resolvedIso);
-        }
-      }
     } catch (err) {
       if (err.name === 'AbortError') return;
       if (requestId === activeRequestIdRef.current) {
@@ -572,13 +570,6 @@ export function App() {
           reportDates: res.data?.reportDates || prev?.reportDates,
           lastUpdated: res.data?.lastUpdated || prev?.lastUpdated || new Date().toISOString()
         }));
-        if (!isDateManuallyChangedRef.current) {
-          const resolvedIso = formatAmfiDateToIso(effectiveReportDate);
-          if (resolvedIso && resolvedIso !== calculationDate) {
-            setCalculationDate(resolvedIso);
-            setEndDate(resolvedIso);
-          }
-        }
       }
     } catch (err) {
       if (err.name === 'AbortError') return;
@@ -660,13 +651,6 @@ export function App() {
           reportDates: res.data?.reportDates || prev?.reportDates,
           lastUpdated: res.data?.lastUpdated || prev?.lastUpdated || new Date().toISOString()
         }));
-        if (!isDateManuallyChangedRef.current) {
-          const resolvedIso = formatAmfiDateToIso(effectiveReportDate);
-          if (resolvedIso && resolvedIso !== calculationDate) {
-            setCalculationDate(resolvedIso);
-            setEndDate(resolvedIso);
-          }
-        }
       }
     } catch (err) {
       if (err.name === 'AbortError') return;
@@ -887,10 +871,13 @@ export function App() {
     let amfiSuccess = false;
     let nseSuccess = false;
 
-    const today = new Date().toISOString().split('T')[0];
+    const today = getTodayIso();
     setPage(1);
 
-    let targetDate = calculationDate || today;
+    const targetDate = today;
+    setCalculationDate(today);
+    setEndDate(today);
+    isDateManuallyChangedRef.current = false;
 
     try {
       const refreshRes = await triggerRefresh();
@@ -900,15 +887,6 @@ export function App() {
           reportDate: refreshRes.data.reportDate,
           lastUpdated: refreshRes.data.lastUpdated || new Date().toISOString()
         }));
-
-        // Dynamically adopt the latest verified AMFI date
-        const resolvedIso = refreshRes.data.isoDate || formatAmfiDateToIso(refreshRes.data.reportDate);
-        if (resolvedIso) {
-          targetDate = resolvedIso;
-          setCalculationDate(resolvedIso);
-          setEndDate(resolvedIso);
-          isDateManuallyChangedRef.current = false;
-        }
       }
       amfiSuccess = true;
     } catch (err) {
@@ -950,7 +928,7 @@ export function App() {
 
   const handleRefreshNse = async () => {
     setIsLoadingNse(true);
-    const targetDate = calculationDate || new Date().toISOString().split('T')[0];
+    const targetDate = calculationDate || getTodayIso();
     try {
       await triggerNSERefresh();
     } catch (err) {

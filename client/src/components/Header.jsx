@@ -25,7 +25,14 @@ const Header = ({
   sipCustomCount = 0
 }) => {
   const { theme, toggleTheme } = useTheme();
-  const todayStr = React.useMemo(() => new Date().toISOString().split('T')[0], []);
+  const todayStr = React.useMemo(() => {
+    try {
+      return new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+    } catch (e) {
+      const d = new Date();
+      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    }
+  }, []);
 
   return (
     <header className="sticky top-0 z-40 w-full bg-white/95 dark:bg-[#08152e]/95 backdrop-blur-md border-b border-slate-200/90 dark:border-slate-800/80 shadow-sm transition-colors duration-200">
