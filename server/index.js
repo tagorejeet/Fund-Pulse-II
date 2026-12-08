@@ -31,11 +31,31 @@ app.use('/api', apiRoutes);
 // Serve static frontend files in production
 const path = require('path');
 const clientDistPath = path.join(__dirname, '../client/dist');
-app.use(express.static(clientDistPath));
+app.use(express.static(clientDistPath, {
+  setHeaders: (res, filePath) => {
+    if (filePath.endsWith('.html')) {
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+      res.setHeader('Pragma', 'no-cache');
+      res.setHeader('Expires', '0');
+    } else if (filePath.includes(`${path.sep}assets${path.sep}`)) {
+      res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    }
+  }
+}));
 
-// SPA fallback to index.html for non-API routes
+// SPA fallback to index.html for non-API routes (never return HTML for missing static assets)
 app.get('*', (req, res, next) => {
   if (req.path.startsWith('/api')) return next();
+  if (
+    req.path.startsWith('/assets/') ||
+    /\.(?:css|js|mjs|map|png|jpe?g|gif|svg|ico|webp|woff2?|ttf|eot|json)$/i.test(req.path)
+  ) {
+    return res.status(404).type('text/plain').send('Asset not found');
+  }
+
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+  res.setHeader('Pragma', 'no-cache');
+  res.setHeader('Expires', '0');
   res.sendFile(path.join(clientDistPath, 'index.html'), (err) => {
     if (err && !res.headersSent) {
       res.json({

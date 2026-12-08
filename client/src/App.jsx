@@ -140,6 +140,8 @@ export function App() {
   const abortControllerRef = useRef(null);
   const customAbortRef = useRef(null);
   const suggestionAbortRef = useRef(null);
+  const skipNextAutoCustomRef = useRef(false);
+  const skipNextAutoSuggestionRef = useRef(false);
 
   // Debounce search query to eliminate network race conditions and input lag
   useEffect(() => {
@@ -673,6 +675,10 @@ export function App() {
   // Load custom funds when custom tab is active, or gently preload after initial mount
   useEffect(() => {
     if (isRefreshing) return;
+    if (skipNextAutoCustomRef.current) {
+      skipNextAutoCustomRef.current = false;
+      return;
+    }
     if (selectedFundIds && selectedFundIds.size > 0) {
       if (activeTab === 'custom') {
         loadCustomFunds(selectedFundIds, selectedPlan, customDaysList, startDate, endDate, calculationDate);
@@ -690,6 +696,10 @@ export function App() {
   // Load suggestion sheet funds when suggestion tab is active, or gently preload after initial mount
   useEffect(() => {
     if (isRefreshing) return;
+    if (skipNextAutoSuggestionRef.current) {
+      skipNextAutoSuggestionRef.current = false;
+      return;
+    }
     if (suggestionFundIds && suggestionFundIds.size > 0) {
       if (activeTab === 'suggestion') {
         loadSuggestionFunds(suggestionFundIds, selectedPlan, customDaysList, startDate, endDate, calculationDate);
@@ -706,6 +716,12 @@ export function App() {
 
   const handleApplyCustomDays = ({ customDaysList: newDaysList, startDate: newStart, endDate: newEnd }) => {
     const validList = (newDaysList && newDaysList.length > 0) ? newDaysList : [33, 50, 67];
+    const nextEnd = newEnd || calculationDate;
+    const daysUnchanged = JSON.stringify(validList) === JSON.stringify(customDaysList);
+    const startUnchanged = (newStart || '') === (startDate || '');
+    const endUnchanged = (nextEnd || '') === (endDate || '');
+    const calcUnchanged = (nextEnd || '') === (calculationDate || '');
+
     setCustomDaysList(validList);
     setCustomDays(validList[0] || 33);
     if (newStart) setStartDate(newStart);
@@ -714,17 +730,22 @@ export function App() {
       setCalculationDate(newEnd);
     }
     setPage(1);
-    loadFunds(activeCategory, searchQuery, selectedPlan, 1, validList, newStart, newEnd, newEnd || calculationDate);
-    if (selectedFundIds.size > 0) {
-      loadCustomFunds(selectedFundIds, selectedPlan, validList, newStart, newEnd, newEnd || calculationDate);
-    }
-    if (suggestionFundIds.size > 0) {
-      loadSuggestionFunds(suggestionFundIds, selectedPlan, validList, newStart, newEnd, newEnd || calculationDate);
+
+    // Only manually trigger reload if state didn't change (otherwise reactive useEffects handle it once)
+    if (daysUnchanged && startUnchanged && endUnchanged && calcUnchanged) {
+      loadFunds(activeCategory, searchQuery, selectedPlan, 1, validList, newStart, newEnd, nextEnd, activeDebtSubCategory, activeHybridSubCategory);
+      if (selectedFundIds.size > 0) {
+        loadCustomFunds(selectedFundIds, selectedPlan, validList, newStart, newEnd, nextEnd);
+      }
+      if (suggestionFundIds.size > 0) {
+        loadSuggestionFunds(suggestionFundIds, selectedPlan, validList, newStart, newEnd, nextEnd);
+      }
     }
   };
 
   const handleSelectCalculationDate = (newDate) => {
     isDateManuallyChangedRef.current = true;
+    const dateUnchanged = newDate === calculationDate && newDate === endDate && page === 1;
     setCalculationDate(newDate);
     setEndDate(newDate);
     setPage(1);
@@ -745,12 +766,15 @@ export function App() {
         }
       }
     }
-    loadFunds(activeCategory, searchQuery, selectedPlan, 1, customDaysList, startDate, newDate, newDate);
-    if (selectedFundIds.size > 0) {
-      loadCustomFunds(selectedFundIds, selectedPlan, customDaysList, startDate, newDate, newDate);
-    }
-    if (suggestionFundIds.size > 0) {
-      loadSuggestionFunds(suggestionFundIds, selectedPlan, customDaysList, startDate, newDate, newDate);
+    // Only manually trigger reload if state didn't change (otherwise reactive useEffects handle it once)
+    if (dateUnchanged) {
+      loadFunds(activeCategory, searchQuery, selectedPlan, 1, customDaysList, startDate, newDate, newDate, activeDebtSubCategory, activeHybridSubCategory);
+      if (selectedFundIds.size > 0) {
+        loadCustomFunds(selectedFundIds, selectedPlan, customDaysList, startDate, newDate, newDate);
+      }
+      if (suggestionFundIds.size > 0) {
+        loadSuggestionFunds(suggestionFundIds, selectedPlan, customDaysList, startDate, newDate, newDate);
+      }
     }
   };
 
@@ -905,8 +929,10 @@ export function App() {
     try {
       await loadFunds(activeCategory, searchQuery, selectedPlan, 1, customDaysList, startDate, targetDate, targetDate, activeDebtSubCategory, activeHybridSubCategory);
       if (activeTab === 'custom' && selectedFundIds.size > 0) {
+        skipNextAutoCustomRef.current = true;
         await loadCustomFunds(selectedFundIds, selectedPlan, customDaysList, startDate, targetDate, targetDate);
       } else if (activeTab === 'suggestion' && suggestionFundIds.size > 0) {
+        skipNextAutoSuggestionRef.current = true;
         await loadSuggestionFunds(suggestionFundIds, selectedPlan, customDaysList, startDate, targetDate, targetDate);
       }
     } catch (err) {

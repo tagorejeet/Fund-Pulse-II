@@ -8,11 +8,25 @@ const rateLimit = require('express-rate-limit');
 const fundController = require('../controllers/fundController');
 const sipController = require('../controllers/sipController');
 
-// Rate limiter for manual refresh (max 10 requests per 15 minutes)
+// Resolve true visitor IP behind Cloudflare + Render reverse proxies
+const getClientIp = (req) => {
+  const cfIp = req.headers['cf-connecting-ip'] || req.headers['true-client-ip'];
+  if (typeof cfIp === 'string' && cfIp.trim()) return cfIp.trim();
+  const forwarded = req.headers['x-forwarded-for'];
+  if (typeof forwarded === 'string' && forwarded.trim()) {
+    return forwarded.split(',')[0].trim();
+  }
+  return req.ip || 'unknown';
+};
+
+// Rate limiter for manual refresh (max 15 requests per 15 minutes per visitor)
 const refreshLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: 10,
-  validate: { xForwardedForHeader: false },
+  max: 15,
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: getClientIp,
+  validate: false,
   message: {
     success: false,
     error: 'Too many manual refresh requests. Please try again later.'
@@ -22,11 +36,18 @@ const refreshLimiter = rateLimit({
 // Health check route - unthrottled for monitoring & keepalive (UptimeRobot, AWS ALB)
 router.get('/health', fundController.getHealth);
 
-// General API rate limiter (max 500 requests per 15 minutes)
+// General API rate limiter (generous ceiling per visitor IP with structured JSON response)
 const apiLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: 500,
-  validate: { xForwardedForHeader: false }
+  max: 2000,
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: getClientIp,
+  validate: false,
+  message: {
+    success: false,
+    error: 'Too many requests in a short window. Please wait a moment and try again.'
+  }
 });
 
 router.use(apiLimiter);

@@ -5,15 +5,32 @@
 const API_BASE = '/api';
 
 /**
- * Resilient fetch wrapper with automatic retry for transient proxy/gateway errors (502, 503, 504, 408)
+ * Compute retry delay honoring Retry-After header when present
+ */
+const getRetryDelayMs = (response, attempt, baseDelayMs) => {
+  if (response?.status === 429) {
+    const retryAfter = response.headers?.get?.('Retry-After');
+    if (retryAfter) {
+      const seconds = Number(retryAfter);
+      if (!Number.isNaN(seconds) && seconds > 0) {
+        return Math.min(seconds * 1000, 5000);
+      }
+    }
+    return Math.min(1200 * Math.pow(2, attempt), 5000);
+  }
+  return baseDelayMs * Math.pow(2, attempt);
+};
+
+/**
+ * Resilient fetch wrapper with automatic retry for transient proxy/gateway/rate-limit errors (429, 502, 503, 504, 408)
  */
 const fetchWithRetry = async (url, options = {}, retries = 2, delayMs = 600) => {
   for (let attempt = 0; attempt <= retries; attempt++) {
     try {
       const response = await fetch(url, options);
-      // Retry transient server/gateway errors often seen during Render cold boot or container restarts
-      if ([502, 503, 504, 408].includes(response.status) && attempt < retries && !options?.signal?.aborted) {
-        await new Promise(r => setTimeout(r, delayMs * Math.pow(2, attempt)));
+      // Retry transient server/gateway or burst rate-limit errors seen during Render cold boot or proxy bursts
+      if ([429, 502, 503, 504, 408].includes(response.status) && attempt < retries && !options?.signal?.aborted) {
+        await new Promise(r => setTimeout(r, getRetryDelayMs(response, attempt, delayMs)));
         continue;
       }
       return response;
