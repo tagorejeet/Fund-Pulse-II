@@ -157,22 +157,26 @@ function cleanSchemeName(name) {
     .toLowerCase()
     .replace(/\(.*?\)/g, ' ')
     // Normalize compound category words and brand descriptors
-    .replace(/\blarge\s*(&|and)\s*mid\s*cap\b/ig, 'largemidcap')
+    .replace(/\bmahindramanulife\b/ig, 'mahindra manulife')
+    .replace(/\bnifty\s+(\d+)\b/ig, 'nifty$1')
+    .replace(/\b(\d+)\s+to\s+(\d+)\b/ig, '$1 $2')
+    .replace(/\bjun\b/ig, 'june')
+    .replace(/\blarge\s*(&|and)\s*mid[\s-]*cap\b/ig, 'largemidcap')
     .replace(/\blarge\s*(&|and)\s*midcap\b/ig, 'largemidcap')
-    .replace(/\bmid\s*cap\b/ig, 'midcap')
-    .replace(/\bsmall\s*cap\b/ig, 'smallcap')
-    .replace(/\blarge\s*cap\b/ig, 'largecap')
-    .replace(/\bmulti\s*cap\b/ig, 'multicap')
-    .replace(/\bflexi\s*cap\b/ig, 'flexicap')
-    .replace(/\btax\s*saver\b/ig, 'taxsaver')
-    .replace(/\bblue\s*chip\b/ig, 'bluechip')
-    .replace(/\bbalanced\s*advantage\b/ig, 'balancedadvantage')
-    .replace(/\bmulti\s*asset\b/ig, 'multiasset')
+    .replace(/\bmid[\s-]*cap\b/ig, 'midcap')
+    .replace(/\bsmall[\s-]*cap\b/ig, 'smallcap')
+    .replace(/\blarge[\s-]*cap\b/ig, 'largecap')
+    .replace(/\bmulti[\s-]*cap\b/ig, 'multicap')
+    .replace(/\bflexi[\s-]*cap\b/ig, 'flexicap')
+    .replace(/\btax[\s-]*saver\b/ig, 'taxsaver')
+    .replace(/\bblue[\s-]*chip\b/ig, 'bluechip')
+    .replace(/\bbalanced[\s-]*advantage\b/ig, 'balancedadvantage')
+    .replace(/\bmulti[\s-]*asset\b/ig, 'multiasset')
     .replace(/\bfund\s*of\s*funds?\b/ig, 'fof')
     .replace(/\s*-\s*income\s*distribution\s*cum\s*capital\s*withdrawal\b/ig, ' ')
     .replace(/\bincome\s*distribution\s*cum\s*capital\s*withdrawal\b/ig, ' ')
     .replace(/\b(annual|monthly|quarterly|weekly|daily)\s+(idcw|dividend)\b/ig, ' ')
-    .replace(/\b(idcw|dividend|bonus)\s*(payout|reinvestment|reinv)?\b/ig, ' ')
+    .replace(/\b(idcw|dividend|bonus|cumulative)\s*(payout|reinvestment|reinv)?\b/ig, ' ')
     .replace(/\b(payout|reinvestment|reinv)\b/ig, ' ')
     .replace(/\s*-\s*(direct|regular|institutional|retail|super\s*institutional)\s*(plan)?\b/ig, ' ')
     .replace(/\b(direct|regular)\s*plan\b/ig, ' ')
@@ -186,27 +190,39 @@ function cleanSchemeName(name) {
 
 /**
  * Helper to determine scheme option type ('growth' | 'bonus' | 'idcw' | 'other')
- * STRICT RULE: Only classify as 'growth' if the scheme specifically has '- Growth' or option is Growth,
- * NOT just because 'growth' is part of the fund's brand name like 'Nippon India Growth Mid Cap Fund - Bonus Option'
+ * Handles explicit AMFI option column, Growth, Cumulative (synonym for Growth),
+ * and avoids false-positive IDCW matching on 'Dividend Yield' / 'Dividend Opportunities' fund names.
  */
-function determineSchemeOption(name) {
+function determineSchemeOption(name, explicitOption = '') {
+  if (explicitOption) {
+    const optLower = String(explicitOption).toLowerCase().trim();
+    if (/\bbonus\b/i.test(optLower)) return 'bonus';
+    if (/\b(idcw|dividend|div|payout|reinvestment|withdrawal)\b/i.test(optLower)) return 'idcw';
+    if (/\b(growth|cumulative|gr)\b/i.test(optLower)) return 'growth';
+  }
+
   if (!name) return 'other';
-  const lower = name.toLowerCase().trim();
+  // Strip parenthetical legacy names like "(Formerly Known as Principal Multi Cap Growth Fund)"
+  // and category descriptors containing the word "dividend" (Dividend Yield, Stable Dividend, etc.)
+  const lower = name
+    .toLowerCase()
+    .replace(/\(formerly\s+known\s+as[^)]*\)/gi, ' ')
+    .replace(/\b(dividend\s+yield|dividend\s+opportunities|stable\s+dividend|dividend\s+leader)\b/gi, ' ')
+    .trim();
 
   // 1. If it specifies Bonus Option
   if (/\bbonus\b/i.test(lower)) {
     return 'bonus';
   }
 
-  // 2. If it specifies IDCW Option or Dividend
-  if (/\b(idcw|dividend|div)\b/i.test(lower)) {
+  // 2. If it specifies IDCW Option or Dividend payout/reinvestment
+  if (/\b(idcw|dividend|div|income\s+distribution|capital\s+withdrawal)\b/i.test(lower)) {
     return 'idcw';
   }
 
   // 3. For Growth: Must specifically have "- Growth", "- Gr", "(Growth)", "(Gr)", "Growth Option", "Growth Plan",
-  // or end with "- Growth" / "Growth" as the option suffix.
-  // Avoid false matching when "Growth" is part of the fund's brand name (e.g. "Nippon India Growth Fund - Bonus Option").
-  if (/(\s*-\s*growth\b|\s*-\s*gr\b|\bgrowth\s*option\b|\bgrowth\s*plan\b|\(growth\)|\(gr\)|\bregular\s+growth\b|\bdirect\s+growth\b|\s*-\s*growth\s*$|\bgrowth\s*$)/i.test(lower)) {
+  // or "Cumulative" (standard AMFI/ICICI term for Growth).
+  if (/(\s*-\s*growth\b|\s*-\s*gr\b|\bgrowth\s*option\b|\bgrowth\s*plan\b|\(growth\)|\(gr\)|\bregular\s+growth\b|\bdirect\s+growth\b|\bcumulative\b|\s*-\s*growth\s*$|\bgrowth\s*$)/i.test(lower)) {
     return 'growth';
   }
 
@@ -1662,6 +1678,8 @@ class AmfiService {
           const parts = line.split(';');
           if (parts.length >= 6 && !isNaN(Number(parts[0]))) {
             const schemeCode = Number(parts[0]);
+            const isin1 = parts[1]?.trim() || '';
+            const isin2 = parts[2]?.trim() || '';
             const schemeName = parts[3]?.trim();
             const plan = parts[4]?.trim() || '';
             const option = parts[5]?.trim() || '';
@@ -1670,15 +1688,18 @@ class AmfiService {
 
             if (schemeCode && schemeName) {
               let fullName = schemeName;
+              const optFromName = determineSchemeOption(schemeName);
               if (plan && !fullName.toLowerCase().includes(plan.toLowerCase())) {
                 fullName += ` - ${plan}`;
               }
-              if (option && !fullName.toLowerCase().includes(option.toLowerCase())) {
+              if (option && (optFromName === 'other' || !fullName.toLowerCase().includes(option.toLowerCase()))) {
                 fullName += ` - ${option}`;
               }
 
               rawList.push({
                 schemeCode,
+                isin1,
+                isin2,
                 schemeName: fullName,
                 baseSchemeName: schemeName,
                 plan,
@@ -1834,11 +1855,109 @@ class AmfiService {
           if (item.amfiSchemeName) allowlistCleanMap.set(cleanSchemeName(item.amfiSchemeName), item);
         });
 
+        // 1.5 Pre-infer Plan (Regular/Direct) and Option (Growth) for Open-Ended NAVAll rows
+        // where AMCs (e.g. Motilal Oswal, HSBC, Tata, ICICI, etc.) omitted Plan/Option columns (;;;)
+        const inferredGroupMap = new Map();
+        rawList.forEach(s => {
+          if (!s.category || !s.category.startsWith('Open Ended Schemes')) return;
+          if (determineSchemeOption(s.schemeName, s.option) !== 'other') return;
+          const bName = (s.baseSchemeName || '').trim();
+          const bLower = bName.toLowerCase();
+          if (!bName || bLower.includes('segregated') || bLower.includes('unclaimed')) return;
+          // Normalize trailing hyphens/dots (e.g. "ICICI Prudential Liquid Fund -")
+          const normKey = bName.replace(/[\s.-]+$/, '').toLowerCase();
+          if (!inferredGroupMap.has(normKey)) {
+            inferredGroupMap.set(normKey, { baseName: bName.replace(/[\s.-]+$/, ''), rows: [] });
+          }
+          inferredGroupMap.get(normKey).rows.push(s);
+        });
+
+        inferredGroupMap.forEach(({ baseName, rows }) => {
+          // Determine latest NAV date in this group to ignore defunct legacy rows (e.g. 2019 merged plans)
+          let maxDateMs = 0;
+          rows.forEach(r => {
+            const t = r.navDate ? parseNavDate(r.navDate).getTime() : 0;
+            if (t > maxDateMs) maxDateMs = t;
+          });
+
+          // Single-ISIN active entries (isin2 === '-' indicates non-reinvestment Growth class)
+          const growthCandidates = rows.filter(r => {
+            if (!r.isin1 || r.isin1 === '-' || (r.isin2 && r.isin2 !== '-')) return false;
+            if (!r.currentNav || r.currentNav <= 0) return false;
+            if (maxDateMs > 0 && r.navDate) {
+              const t = parseNavDate(r.navDate).getTime();
+              if (t > 0 && (maxDateMs - t) > 90 * 24 * 3600 * 1000) return false;
+            }
+            return true;
+          });
+          if (growthCandidates.length === 0) return;
+
+          const match = findAmfiMatch(baseName);
+          if (match && (match.navRegular || match.navDirect)) {
+            const pickClosest = (refNav, planBias, excludedSet) => {
+              if (!refNav || refNav <= 0) return null;
+              let best = null;
+              let bestDiff = Infinity;
+              for (const c of growthCandidates) {
+                if (excludedSet.has(c)) continue;
+                const pLower = (c.plan || '').toLowerCase();
+                if (planBias === 'direct' && pLower.includes('regular')) continue;
+                if (planBias === 'regular' && pLower.includes('direct')) continue;
+                const diff = Math.abs(c.currentNav - refNav) / refNav;
+                if (diff <= 0.12 && diff < bestDiff) {
+                  bestDiff = diff;
+                  best = c;
+                }
+              }
+              return best;
+            };
+
+            const picked = new Set();
+            const dirWinner = pickClosest(match.navDirect, 'direct', picked);
+            if (dirWinner) {
+              dirWinner._inferredOption = 'growth';
+              dirWinner._inferredPlan = 'direct';
+              picked.add(dirWinner);
+            }
+            const regWinner = pickClosest(match.navRegular, 'regular', picked);
+            if (regWinner) {
+              regWinner._inferredOption = 'growth';
+              regWinner._inferredPlan = 'regular';
+              picked.add(regWinner);
+            }
+          } else if (growthCandidates.length === 1) {
+            const c = growthCandidates[0];
+            if ((c.category || '').toLowerCase().includes('etf') || baseName.toLowerCase().includes('etf')) {
+              c._inferredOption = 'growth';
+              c._inferredPlan = (c.plan || '').toLowerCase().includes('direct') ? 'direct' : 'regular';
+            }
+          } else if (growthCandidates.length === 2) {
+            const [a, b] = growthCandidates;
+            const aPlan = (a.plan || '').toLowerCase();
+            const bPlan = (b.plan || '').toLowerCase();
+            if (aPlan.includes('direct') && bPlan.includes('regular')) {
+              a._inferredOption = 'growth'; a._inferredPlan = 'direct';
+              b._inferredOption = 'growth'; b._inferredPlan = 'regular';
+            } else if (bPlan.includes('direct') && aPlan.includes('regular')) {
+              b._inferredOption = 'growth'; b._inferredPlan = 'direct';
+              a._inferredOption = 'growth'; a._inferredPlan = 'regular';
+            } else if (!aPlan && !bPlan && a.currentNav !== b.currentNav) {
+              const spread = Math.abs(a.currentNav - b.currentNav) / Math.max(a.currentNav, b.currentNav);
+              if (spread <= 0.20) {
+                const high = a.currentNav > b.currentNav ? a : b;
+                const low = a.currentNav > b.currentNav ? b : a;
+                high._inferredOption = 'growth'; high._inferredPlan = 'direct';
+                low._inferredOption = 'growth'; low._inferredPlan = 'regular';
+              }
+            }
+          }
+        });
+
         // 2. Pair schemes dynamically across all AMCs and option types (Growth, Bonus, IDCW)
         rawList.forEach(s => {
           if (!s.schemeName || !s.schemeCode) return;
           const name = s.schemeName.trim();
-          const isDirect = name.toLowerCase().includes('direct');
+          const isDirect = s._inferredPlan ? (s._inferredPlan === 'direct') : name.toLowerCase().includes('direct');
           const code = Number(s.schemeCode);
 
           // Check if this scheme code already belongs to an existing item (e.g. from allowlist)
@@ -1857,15 +1976,21 @@ class AmfiService {
           }
           
           // Generate clean base scheme name
-          const baseName = name
+          let baseName = name
             .replace(/\s*-\s*Direct\s*Plan\s*/ig, ' ')
             .replace(/\s*-\s*Regular\s*Plan\s*/ig, ' ')
             .replace(/\s*Direct\s*Plan\s*/ig, ' ')
             .replace(/\s*Regular\s*Plan\s*/ig, ' ')
             .replace(/\s*-\s*Direct\s*/ig, ' ')
             .replace(/\s*-\s*Regular\s*/ig, ' ')
+            .replace(/[\s.-]+$/, '')
             .replace(/\s+/g, ' ')
             .trim();
+
+          const entryOption = s._inferredOption || determineSchemeOption(name, s.option);
+          if (s._inferredOption === 'growth' && determineSchemeOption(baseName) !== 'growth') {
+            baseName = `${baseName} - Growth`;
+          }
 
           const slugId = baseName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
           const sClean = cleanSchemeName(baseName);
@@ -1885,7 +2010,7 @@ class AmfiService {
             const subCatName = cat === 'Debt / Liquid'
               ? determineDebtSubCategory(s.category, baseName)
               : (cat === 'Hybrid' ? determineHybridSubCategory(s.category, baseName) : '');
-            const schemeOption = determineSchemeOption(baseName);
+            const schemeOption = entryOption;
             const aumVal = match ? match.dailyAUM : null;
 
             const newItem = {
@@ -1926,7 +2051,6 @@ class AmfiService {
               existing.subCategoryName = subCatName;
             }
             if (!existing.amfiMatch) existing.amfiMatch = findAmfiMatch(baseName);
-            const entryOption = determineSchemeOption(baseName);
             if (!existing.schemeOption || existing.schemeOption === entryOption) {
               if (isDirect) {
                 if (!existing.directSchemeCode) {
