@@ -22,7 +22,7 @@ const getIstTodayStartMs = () => {
  */
 const getFunds = async (req, res) => {
   try {
-    const { category, subCategory, search, plan = 'regular', option = 'all', page = 1, limit = 50, days, customDays, startDate, endDate, asOfDate, calculationDate, date } = req.query;
+    const { category, subCategory, search, plan = 'regular', option = 'all', page = 1, limit = 50, days, customDays, startDate, endDate, asOfDate, calculationDate, date, sortBy = 'displayName', sortOrder = 'asc' } = req.query;
     let resolvedAsOfDate = asOfDate || calculationDate || date || null;
     if (resolvedAsOfDate) {
       const targetTime = amfiService.parseNavDate(resolvedAsOfDate).getTime();
@@ -43,7 +43,9 @@ const getFunds = async (req, res) => {
       days: days || customDays,
       startDate,
       endDate,
-      asOfDate: resolvedAsOfDate
+      asOfDate: resolvedAsOfDate,
+      sortBy,
+      sortOrder
     });
 
     const categories = await amfiService.getCategories();
@@ -59,6 +61,9 @@ const getFunds = async (req, res) => {
         page: result.page,
         limit: result.limit,
         totalPages: result.totalPages,
+        sortBy: result.sortBy,
+        sortOrder: result.sortOrder,
+        sortedGlobally: result.sortedGlobally,
         customDaysList: result.customDaysList,
         categories,
         debtSubCategories: result.debtSubCategories || amfiService.getDebtSubCategories(),

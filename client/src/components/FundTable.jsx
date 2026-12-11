@@ -1,12 +1,24 @@
 import React, { useState, useMemo } from 'react';
 import { Search, ArrowUpDown, ArrowUp, ArrowDown, ExternalLink, AlertCircle, XCircle, ChevronLeft, ChevronRight, Check, Calendar } from 'lucide-react';
 
+const SORT_FIELD_LABELS = {
+  displayName: 'Scheme Name',
+  category: 'Category',
+  dailyAUMRaw: 'AUM (Cr)',
+  currentNav: 'Current NAV',
+  regNav: 'NAV (Reg)',
+  dirNav: 'NAV (Dir)'
+};
+
 const FundTable = ({
   funds = [],
   totalFunds = 0,
   page = 1,
   totalPages = 1,
   onPageChange,
+  sortField: controlledSortField = null,
+  sortOrder: controlledSortOrder = null,
+  onSortChange = null,
   isLoading = false,
   mode = 'yearly',
   customDays = 33,
@@ -26,15 +38,20 @@ const FundTable = ({
   searchQuery = '',
   setSearchQuery
 }) => {
-  const [sortField, setSortField] = useState('displayName');
-  const [sortOrder, setSortOrder] = useState('asc');
+  const [localSortField, setLocalSortField] = useState('displayName');
+  const [localSortOrder, setLocalSortOrder] = useState('asc');
+  const sortField = controlledSortField || localSortField;
+  const sortOrder = controlledSortOrder || localSortOrder;
 
   const handleSort = (field) => {
-    if (sortField === field) {
-      setSortOrder(prev => (prev === 'asc' ? 'desc' : 'asc'));
+    const nextOrder = sortField === field
+      ? (sortOrder === 'asc' ? 'desc' : 'asc')
+      : (field === 'category' || field === 'displayName' ? 'asc' : 'desc');
+    if (onSortChange) {
+      onSortChange(field, nextOrder);
     } else {
-      setSortField(field);
-      setSortOrder(field === 'category' || field === 'displayName' ? 'asc' : 'desc');
+      setLocalSortField(field);
+      setLocalSortOrder(nextOrder);
     }
   };
 
@@ -55,8 +72,19 @@ const FundTable = ({
     return funds.filter(f => determineOption(f) === 'growth');
   }, [funds]);
 
+  const isServerGloballySorted = Boolean(
+    meta?.sortedGlobally &&
+    meta?.sortBy === sortField &&
+    meta?.sortOrder === sortOrder &&
+    Object.prototype.hasOwnProperty.call(SORT_FIELD_LABELS, sortField)
+  );
+
   const sortedFunds = useMemo(() => {
     if (!filteredFunds) return [];
+    // Preserve exact global backend order when the server already sorted all matching schemes
+    if (isServerGloballySorted) {
+      return filteredFunds;
+    }
     return [...filteredFunds].sort((a, b) => {
       let aVal = a[sortField];
       let bVal = b[sortField];
@@ -71,7 +99,12 @@ const FundTable = ({
 
       return sortOrder === 'asc' ? aVal - bVal : bVal - aVal;
     });
-  }, [filteredFunds, sortField, sortOrder]);
+  }, [filteredFunds, sortField, sortOrder, isServerGloballySorted]);
+
+  const pageSize = meta?.limit || 50;
+  const rangeStart = totalFunds > 0 ? ((page - 1) * pageSize + 1) : 0;
+  const rangeEnd = totalFunds > 0 ? Math.min(page * pageSize, totalFunds) : 0;
+  const activeSortLabel = SORT_FIELD_LABELS[sortField] || sortField;
 
   const allPageSelected = useMemo(() => {
     if (!sortedFunds || sortedFunds.length === 0) return false;
@@ -162,8 +195,27 @@ const FundTable = ({
               )}
             </div>
           )}
-          <div className="text-xs text-slate-500 dark:text-slate-400 font-medium">
-            Total Schemes: <span className="text-slate-900 dark:text-white font-bold">{totalFunds.toLocaleString('en-IN')}</span> | Showing <span className="text-[#061C41] dark:text-brand-400 font-bold">{selectedPlan === 'both' ? 'BOTH (Regular & Direct)' : selectedPlan.toUpperCase()}</span> Plan
+          <div className="text-xs text-slate-500 dark:text-slate-400 font-medium flex flex-wrap items-center gap-2">
+            <span>
+              {totalFunds > 0 ? (
+                <>Showing <span className="text-slate-900 dark:text-white font-bold">#{rangeStart}–{rangeEnd}</span> of <span className="text-slate-900 dark:text-white font-bold">{totalFunds.toLocaleString('en-IN')}</span> schemes</>
+              ) : (
+                <>Total Schemes: <span className="text-slate-900 dark:text-white font-bold">0</span></>
+              )}
+              {' '}| Showing <span className="text-[#061C41] dark:text-brand-400 font-bold">{selectedPlan === 'both' ? 'BOTH (Regular & Direct)' : selectedPlan.toUpperCase()}</span> Plan
+            </span>
+            {totalFunds > 0 && (
+              isServerGloballySorted || totalPages <= 1 ? (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-500/10 border border-emerald-500/25 text-emerald-700 dark:text-emerald-400 text-[10px] font-semibold">
+                  <Check className="w-3 h-3" />
+                  Global Sort: {activeSortLabel} ({sortOrder === 'desc' ? 'Highest First' : 'Lowest / A–Z'}) across all {totalFunds.toLocaleString('en-IN')}
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-500/10 border border-amber-500/25 text-amber-700 dark:text-amber-400 text-[10px] font-semibold">
+                  Page-only sort (#{rangeStart}–{rangeEnd} of {totalFunds.toLocaleString('en-IN')}). Click AUM, Name, Category, or NAV for all-page order.
+                </span>
+              )
+            )}
           </div>
         </div>
       </div>
@@ -656,6 +708,7 @@ const FundTable = ({
           <div className="px-5 py-3.5 bg-slate-50 dark:bg-slate-900/90 border-t border-slate-200 dark:border-slate-800/80 flex flex-col sm:flex-row items-center justify-between gap-3">
             <div className="text-xs text-slate-500 dark:text-slate-400">
               Page <span className="font-bold text-slate-900 dark:text-white">{page}</span> of <span className="font-bold text-slate-900 dark:text-white">{totalPages}</span>
+              <span className="ml-2 text-slate-400 dark:text-slate-500">(Showing #{rangeStart}–{rangeEnd} of {totalFunds.toLocaleString('en-IN')})</span>
             </div>
 
             <div className="flex items-center gap-2">

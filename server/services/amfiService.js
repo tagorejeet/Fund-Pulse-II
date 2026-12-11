@@ -2962,9 +2962,23 @@ class AmfiService {
   }
 
   /**
+   * Resolves effective numeric daily AUM (in Cr) for a scheme
+   */
+  resolveSchemeAum(scheme, histAumMap = null) {
+    const histMatch = histAumMap ? histAumMap.get(scheme.id) : null;
+    const m = histMatch || scheme.amfiMatch;
+    const raw = (m && m.dailyAUM !== null && m.dailyAUM !== undefined)
+      ? m.dailyAUM
+      : scheme.dailyAUMRaw;
+    if (raw === null || raw === undefined || raw === '') return null;
+    const num = Number(raw);
+    return Number.isFinite(num) ? num : null;
+  }
+
+  /**
    * Get filtered and paginated schemes with calculated returns
    */
-  async getFunds({ category = 'all', subCategory = 'all', search = '', plan = 'regular', option = 'growth', page = 1, limit = 50, days, customDays = '33,50,67', startDate = null, endDate = null, asOfDate = null }) {
+  async getFunds({ category = 'all', subCategory = 'all', search = '', plan = 'regular', option = 'growth', page = 1, limit = 50, days, customDays = '33,50,67', startDate = null, endDate = null, asOfDate = null, sortBy = 'displayName', sortOrder = 'asc' }) {
     if (!asOfDate) {
       await this.ensureFreshMarketData();
     } else {
@@ -3009,12 +3023,71 @@ class AmfiService {
     const pageNum = Math.max(1, parseInt(page, 10) || 1);
     const limitNum = Math.max(1, Math.min(200, parseInt(limit, 10) || 50));
 
+    const requestedSortBy = (sortBy && typeof sortBy === 'string') ? sortBy.trim() : 'displayName';
+    const requestedSortOrder = String(sortOrder || 'asc').toLowerCase() === 'desc' ? 'desc' : 'asc';
+    const sortDir = requestedSortOrder === 'desc' ? -1 : 1;
+
+    const globalSortableFields = new Set([
+      'displayName',
+      'category',
+      'dailyAUMRaw',
+      'currentNav',
+      'regNav',
+      'dirNav',
+      'navRegular',
+      'navDirect'
+    ]);
+    const isGlobalMetadataSort = globalSortableFields.has(requestedSortBy);
+
+    // If sorting by AUM/NAV on a historical date, resolve historical snapshot across matching schemes first
+    let preResolvedHistAumRes = null;
+    if (asOfDate && isGlobalMetadataSort && requestedSortBy !== 'displayName' && requestedSortBy !== 'category') {
+      preResolvedHistAumRes = await this.resolveHistoricalAumForSchemes(asOfDate, filtered);
+    }
+    const preHistAumMap = preResolvedHistAumRes?.map || null;
+
+    if (isGlobalMetadataSort) {
+      const isDirPlan = String(plan || 'regular').toLowerCase() === 'direct';
+      const getSortValue = (scheme) => {
+        if (requestedSortBy === 'displayName') return scheme.displayName || '';
+        if (requestedSortBy === 'category') return scheme.category || '';
+        if (requestedSortBy === 'dailyAUMRaw') return this.resolveSchemeAum(scheme, preHistAumMap);
+
+        const histMatch = preHistAumMap ? preHistAumMap.get(scheme.id) : null;
+        const regRaw = (histMatch && histMatch.navRegular != null) ? histMatch.navRegular : scheme.navRegular;
+        const dirRaw = (histMatch && histMatch.navDirect != null) ? histMatch.navDirect : scheme.navDirect;
+        const reg = (regRaw !== null && regRaw !== undefined && Number.isFinite(Number(regRaw))) ? Number(regRaw) : null;
+        const dir = (dirRaw !== null && dirRaw !== undefined && Number.isFinite(Number(dirRaw))) ? Number(dirRaw) : null;
+
+        if (requestedSortBy === 'regNav' || requestedSortBy === 'navRegular') return reg;
+        if (requestedSortBy === 'dirNav' || requestedSortBy === 'navDirect') return dir;
+        return isDirPlan ? (dir ?? reg) : (reg ?? dir);
+      };
+
+      filtered = [...filtered].sort((a, b) => {
+        const aVal = getSortValue(a);
+        const bVal = getSortValue(b);
+        if (aVal === null || aVal === undefined || aVal === 'N/A') return 1;
+        if (bVal === null || bVal === undefined || bVal === 'N/A') return -1;
+
+        let comp = 0;
+        if (typeof aVal === 'string') {
+          comp = aVal.localeCompare(String(bVal)) * sortDir;
+        } else {
+          comp = (aVal - bVal) * sortDir;
+        }
+        if (comp !== 0) return comp;
+        return (a.displayName || '').localeCompare(b.displayName || '');
+      });
+    }
+
     const totalPages = Math.ceil(total / limitNum) || 1;
-    const startIndex = (pageNum - 1) * limitNum;
+    const clampedPage = Math.min(pageNum, totalPages);
+    const startIndex = (clampedPage - 1) * limitNum;
     const pageItems = filtered.slice(startIndex, startIndex + limitNum);
 
-    // Resolve historical AUM if asOfDate is specified
-    const histAumRes = await this.resolveHistoricalAumForSchemes(asOfDate, pageItems);
+    // Resolve historical AUM if asOfDate is specified (reuse pre-resolved map if already loaded)
+    const histAumRes = preResolvedHistAumRes || await this.resolveHistoricalAumForSchemes(asOfDate, pageItems);
     const histAumMap = histAumRes?.map;
 
     // Compute returns for current page items with bounded concurrency
@@ -3024,9 +3097,7 @@ class AmfiService {
         const histMatch = histAumMap ? histAumMap.get(scheme.id) : null;
         const m = histMatch || scheme.amfiMatch;
         const computed = await this.computeReturnsForScheme(scheme, plan, daysList, startDate, endDate, asOfDate, histMatch);
-        const dailyAUMRaw = (m && m.dailyAUM !== null)
-          ? m.dailyAUM
-          : (scheme.dailyAUMRaw !== null ? scheme.dailyAUMRaw : null);
+        const dailyAUMRaw = this.resolveSchemeAum(scheme, histAumMap);
         const dailyAUMFormatted = (m && m.dailyAUM !== null)
           ? this.formatAUM(m.dailyAUM)
           : (scheme.dailyAUMFormatted && scheme.dailyAUMFormatted !== 'N/A' ? scheme.dailyAUMFormatted : (dailyAUMRaw ? this.formatAUM(dailyAUMRaw) : 'N/A'));
@@ -3149,12 +3220,17 @@ class AmfiService {
       }
     }
 
+    const sortedGlobally = isGlobalMetadataSort || total <= limitNum;
+
     return {
       funds: fundsWithReturns,
       total,
-      page: pageNum,
+      page: clampedPage,
       limit: limitNum,
       totalPages,
+      sortBy: requestedSortBy,
+      sortOrder: requestedSortOrder,
+      sortedGlobally,
       customDaysList: daysList,
       debtSubCategories: this.getDebtSubCategories(),
       hybridSubCategories: this.getHybridSubCategories(),

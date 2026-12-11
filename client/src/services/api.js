@@ -47,7 +47,7 @@ const fetchWithRetry = async (url, options = {}, retries = 2, delayMs = 600) => 
   }
 };
 
-export const fetchFunds = async ({ category = 'all', subCategory = 'all', search = '', plan = 'regular', option = 'all', page = 1, limit = 50, days, customDays = '33,50,67', startDate, endDate, asOfDate, calculationDate, signal } = {}) => {
+export const fetchFunds = async ({ category = 'all', subCategory = 'all', search = '', plan = 'regular', option = 'all', page = 1, limit = 50, sortBy = 'displayName', sortOrder = 'asc', days, customDays = '33,50,67', startDate, endDate, asOfDate, calculationDate, signal } = {}) => {
   const params = new URLSearchParams();
   if (category && category !== 'all') params.append('category', category);
   if (subCategory && subCategory !== 'all') params.append('subCategory', subCategory);
@@ -56,6 +56,8 @@ export const fetchFunds = async ({ category = 'all', subCategory = 'all', search
   if (option && option !== 'all') params.append('option', option);
   if (page) params.append('page', String(page));
   if (limit) params.append('limit', String(limit));
+  if (sortBy) params.append('sortBy', sortBy);
+  if (sortOrder) params.append('sortOrder', sortOrder);
   
   const rawDays = days || customDays;
   if (rawDays) {

@@ -134,6 +134,8 @@ export function App() {
   const [searchQuery, setSearchQuery] = useState('');
   const [debouncedSearchQuery, setDebouncedSearchQuery] = useState('');
   const [page, setPage] = useState(1);
+  const [sortField, setSortField] = useState('displayName');
+  const [sortOrder, setSortOrder] = useState('asc');
   const activeRequestIdRef = useRef(0);
   const activeCustomRequestIdRef = useRef(0);
   const activeSuggestionRequestIdRef = useRef(0);
@@ -426,7 +428,9 @@ export function App() {
     eDate = endDate,
     calcDate = calculationDate,
     subCat = activeDebtSubCategory,
-    hybridSubCat = activeHybridSubCategory
+    hybridSubCat = activeHybridSubCategory,
+    sBy = sortField,
+    sOrder = sortOrder
   ) => {
     const requestId = ++activeRequestIdRef.current;
     if (abortControllerRef.current) {
@@ -451,6 +455,8 @@ export function App() {
         option: 'growth',
         page: p,
         limit: isSearchActive ? 30 : 50,
+        sortBy: sBy,
+        sortOrder: sOrder,
         days: formattedDays,
         startDate: sDate,
         endDate: eDate,
@@ -491,7 +497,11 @@ export function App() {
         groupReportDate: res.data.groupReportDate,
         activeGroup: res.data.activeGroup,
         lastUpdated: res.data.lastUpdated,
-        isCached: res.data.isCached
+        isCached: res.data.isCached,
+        limit: res.data.limit,
+        sortBy: res.data.sortBy,
+        sortOrder: res.data.sortOrder,
+        sortedGlobally: res.data.sortedGlobally
       });
     } catch (err) {
       if (err.name === 'AbortError') return;
@@ -503,7 +513,7 @@ export function App() {
         setIsLoading(false);
       }
     }
-  }, [activeCategory, activeDebtSubCategory, activeHybridSubCategory, debouncedSearchQuery, selectedPlan, page, customDaysList, startDate, endDate, calculationDate]);
+  }, [activeCategory, activeDebtSubCategory, activeHybridSubCategory, debouncedSearchQuery, selectedPlan, page, sortField, sortOrder, customDaysList, startDate, endDate, calculationDate]);
 
   // Load Batch Schemes for Custom Fund List
   const [customFundsError, setCustomFundsError] = useState(null);
@@ -669,8 +679,8 @@ export function App() {
 
   // Initial Load & Effect triggers
   useEffect(() => {
-    loadFunds(activeCategory, debouncedSearchQuery, selectedPlan, page, customDaysList, startDate, endDate, calculationDate, activeDebtSubCategory, activeHybridSubCategory);
-  }, [activeCategory, activeDebtSubCategory, activeHybridSubCategory, debouncedSearchQuery, selectedPlan, page, customDaysList, startDate, endDate, calculationDate, loadFunds]);
+    loadFunds(activeCategory, debouncedSearchQuery, selectedPlan, page, customDaysList, startDate, endDate, calculationDate, activeDebtSubCategory, activeHybridSubCategory, sortField, sortOrder);
+  }, [activeCategory, activeDebtSubCategory, activeHybridSubCategory, debouncedSearchQuery, selectedPlan, page, sortField, sortOrder, customDaysList, startDate, endDate, calculationDate, loadFunds]);
 
   // Load custom funds when custom tab is active, or gently preload after initial mount
   useEffect(() => {
@@ -1106,6 +1116,13 @@ export function App() {
                   page={page}
                   totalPages={totalPages}
                   onPageChange={(p) => setPage(p)}
+                  sortField={sortField}
+                  sortOrder={sortOrder}
+                  onSortChange={(nextField, nextOrder) => {
+                    setSortField(nextField);
+                    setSortOrder(nextOrder);
+                    setPage(1);
+                  }}
                   isLoading={isLoading}
                   mode={mode}
                   customDays={customDays}
