@@ -103,6 +103,42 @@ async function pMap(items, mapper, concurrency = 12) {
   return results;
 }
 
+// Sort a NAV list descending (newest first) computing parseNavDate once per item
+function sortNavListByDateDesc(navList) {
+  if (!Array.isArray(navList) || navList.length <= 1) return navList || [];
+  const tagged = navList.map(item => ({
+    item,
+    ts: parseNavDate(item?.date).getTime()
+  }));
+  tagged.sort((a, b) => b.ts - a.ts);
+  for (let i = 0; i < tagged.length; i++) {
+    navList[i] = tagged[i].item;
+  }
+  return navList;
+}
+
+// Binary search on descending-sorted timestamp array to match Array.find(ts <= targetTime) identically
+function findNavIndexOnOrBefore(tsList, targetTime) {
+  let lo = 0;
+  let hi = tsList.length - 1;
+  let ans = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (tsList[mid] <= targetTime) {
+      ans = mid;
+      hi = mid - 1;
+    } else {
+      lo = mid + 1;
+    }
+  }
+  return ans;
+}
+
+const MAX_RUNTIME_NAV_CACHE = 260;
+const MAX_COMPUTED_CACHE = 2500;
+const MAX_MFAPI_CONCURRENT = 6;
+const MAX_PORTAL_CONCURRENT = 2;
+
 // Parse DD-MM-YYYY or DD-MMM-YYYY or ISO (YYYY-MM-DD) date strings to Date object
 function parseNavDate(dateStr) {
   if (!dateStr) return new Date(0);
@@ -508,6 +544,17 @@ class AmfiService {
     this.completedDateWindows = new Set();
     this.failedDateWindows = new Map(); // windowKey -> timestamp of failure (cooldown circuit breaker)
     this.inFlightMfapiPromises = new Map(); // schemeCode -> Promise (deduplicate concurrent MFAPI requests)
+    this.mfapiNegativeCache = new Map(); // schemeCode -> timestamp of empty/404/error (short 120s cooldown)
+    this._mfapiActiveCount = 0;
+    this._mfapiQueue = [];
+    this._portalActiveCount = 0;
+    this._portalQueue = [];
+
+    this.curatedSchemeCodes = new Set();
+    MASTER_ALLOWLIST.forEach(item => {
+      if (item.regularSchemeCode) this.curatedSchemeCodes.add(Number(item.regularSchemeCode));
+      if (item.directSchemeCode) this.curatedSchemeCodes.add(Number(item.directSchemeCode));
+    });
 
     // Load persistent NAV history cache from disk on startup
     this.loadDiskNavCache();
@@ -657,6 +704,76 @@ class AmfiService {
     }, 4000);
   }
 
+  runWithConcurrencySlot(counterKey, queueKey, maxConcurrent, fn) {
+    return new Promise((resolve, reject) => {
+      const exec = async () => {
+        this[counterKey]++;
+        try {
+          resolve(await fn());
+        } catch (err) {
+          reject(err);
+        } finally {
+          this[counterKey]--;
+          if (this[queueKey].length > 0 && this[counterKey] < maxConcurrent) {
+            const nextTask = this[queueKey].shift();
+            nextTask();
+          }
+        }
+      };
+
+      if (this[counterKey] < maxConcurrent) {
+        exec();
+      } else {
+        this[queueKey].push(exec);
+      }
+    });
+  }
+
+  setNavHistoryEntry(code, entry) {
+    const numCode = Number(code);
+    if (!numCode || !entry) return;
+    if (this.navHistoryCache.has(numCode)) {
+      this.navHistoryCache.delete(numCode);
+    }
+    this.navHistoryCache.set(numCode, entry);
+
+    // LRU eviction preserving curated suggestion codes to stay safely below Render's 512MB RAM ceiling
+    if (this.navHistoryCache.size > MAX_RUNTIME_NAV_CACHE) {
+      for (const k of this.navHistoryCache.keys()) {
+        if (this.navHistoryCache.size <= MAX_RUNTIME_NAV_CACHE) break;
+        if (!this.curatedSchemeCodes.has(k) && k !== numCode) {
+          this.navHistoryCache.delete(k);
+        }
+      }
+      // Fallback eviction if still above ceiling
+      while (this.navHistoryCache.size > MAX_RUNTIME_NAV_CACHE) {
+        const oldestKey = this.navHistoryCache.keys().next().value;
+        if (oldestKey === undefined || oldestKey === numCode) break;
+        this.navHistoryCache.delete(oldestKey);
+      }
+    }
+  }
+
+  setComputedCacheEntry(cacheKey, entry) {
+    if (this.computedCache.has(cacheKey)) {
+      this.computedCache.delete(cacheKey);
+    }
+    this.computedCache.set(cacheKey, entry);
+    while (this.computedCache.size > MAX_COMPUTED_CACHE) {
+      const oldestKey = this.computedCache.keys().next().value;
+      if (oldestKey === undefined) break;
+      this.computedCache.delete(oldestKey);
+    }
+  }
+
+  isMfapiRecentlyFailed(code) {
+    const failedAt = this.mfapiNegativeCache.get(Number(code));
+    if (!failedAt) return false;
+    if (Date.now() - failedAt < 120 * 1000) return true;
+    this.mfapiNegativeCache.delete(Number(code));
+    return false;
+  }
+
   saveNavCacheNow() {
     if (this._saveCacheTimer) {
       clearTimeout(this._saveCacheTimer);
@@ -666,15 +783,33 @@ class AmfiService {
       if (!fs.existsSync(CACHE_DIR)) {
         fs.mkdirSync(CACHE_DIR, { recursive: true });
       }
+      // Keep runtime disk cache bounded (<= 220 schemes / <= 12MB) to avoid boot skips and V8 memory spikes
+      const entries = Array.from(this.navHistoryCache.entries());
       const obj = {};
-      for (const [code, val] of this.navHistoryCache.entries()) {
-        obj[code] = val;
+      let persistedCount = 0;
+      const startIdx = Math.max(0, entries.length - 220);
+      for (let i = entries.length - 1; i >= 0; i--) {
+        const [code, val] = entries[i];
+        if (i >= startIdx || this.curatedSchemeCodes.has(code)) {
+          obj[code] = val;
+          persistedCount++;
+        }
+      }
+      const serialized = JSON.stringify(obj);
+      if (serialized.length > 13 * 1024 * 1024) {
+        // Trim non-curated schemes if payload gets close to 15MB ceiling
+        for (const [code] of Object.entries(obj)) {
+          if (!this.curatedSchemeCodes.has(Number(code))) {
+            delete obj[code];
+            persistedCount--;
+          }
+        }
       }
       fs.writeFile(NAV_CACHE_FILE, JSON.stringify(obj), 'utf-8', (err) => {
         if (err) {
           logger.warn(`Failed to persist NAV history to disk: ${err.message}`);
         } else {
-          logger.info(`Persisted ${this.navHistoryCache.size} schemes NAV history to disk cache.`);
+          logger.info(`Persisted ${persistedCount} schemes NAV history to disk cache.`);
         }
       });
     } catch (err) {
@@ -2114,7 +2249,7 @@ class AmfiService {
   }
 
   /**
-   * Background prime full historical NAVs for curated Suggestion Sheet schemes
+   * Background prime full historical NAVs for curated Suggestion Sheet schemes + top Liquid funds
    */
   primeSuggestionSchemes() {
     setTimeout(async () => {
@@ -2132,13 +2267,38 @@ class AmfiService {
           logger.info(`Priming complete historical NAVs for ${codesToPrime.length} Suggestion Sheet scheme codes in background...`);
           await pMap(codesToPrime, async (code) => {
             await this.fetchMfapiNavHistory(code);
-          }, 8);
+          }, 4);
           logger.info(`Suggestion Sheet historical NAVs primed successfully!`);
+        }
+
+        // Gently pre-warm top Liquid growth schemes by AUM so Liquid category loads instantly
+        const liquidSchemes = this.masterSchemes
+          .filter(s =>
+            (s.schemeOption || 'growth') === 'growth' &&
+            s.category === 'Debt / Liquid' &&
+            matchesDebtSubCategory(s.subCategoryName || '', 'liquid', s.displayName)
+          )
+          .sort((a, b) => (this.resolveSchemeAum(b) ?? -1) - (this.resolveSchemeAum(a) ?? -1))
+          .slice(0, 35);
+
+        const liquidCodes = [];
+        for (const s of liquidSchemes) {
+          const code = s.regularSchemeCode || s.directSchemeCode;
+          if (code && !this.navHistoryCache.get(Number(code))?.isComplete) {
+            liquidCodes.push(Number(code));
+          }
+        }
+        if (liquidCodes.length > 0 && this.navHistoryCache.size < 200) {
+          logger.info(`Pre-warming top ${liquidCodes.length} Liquid fund histories gently in background...`);
+          await pMap(liquidCodes, async (code) => {
+            await this.fetchMfapiNavHistory(code);
+          }, 3);
+          logger.info(`Liquid category background pre-warm complete.`);
         }
       } catch (err) {
         logger.warn(`Background priming of suggestion schemes: ${err.message}`);
       }
-    }, 200);
+    }, 500);
   }
 
   /**
@@ -2158,7 +2318,7 @@ class AmfiService {
       return this.inFlightPortalPromises.get(key);
     }
 
-    const promise = (async () => {
+    const promise = this.runWithConcurrencySlot('_portalActiveCount', '_portalQueue', MAX_PORTAL_CONCURRENT, async () => {
       try {
         const url = `https://portal.amfiindia.com/DownloadNAVHistoryReport_Po.aspx?frmdt=${fromStr}&todt=${toStr}`;
         const res = await fetch(url, {
@@ -2180,12 +2340,13 @@ class AmfiService {
             const nav = parseFloat(parts[6]);
             const date = parts[7]?.trim();
             if (!isNaN(nav) && date) {
-              // Only track schemes that are actively monitored or if cache has headroom (prevents 11,000 scheme explosion)
-              if (this.navHistoryCache.has(sCode) || this.navHistoryCache.size < 400) {
-                if (!this.navHistoryCache.has(sCode)) {
-                  this.navHistoryCache.set(sCode, { navList: [], timestamp: Date.now() });
+              // Prioritize updating already-tracked schemes or filling cache up to runtime ceiling
+              if (this.navHistoryCache.has(sCode) || this.navHistoryCache.size < MAX_RUNTIME_NAV_CACHE) {
+                let sEntry = this.navHistoryCache.get(sCode);
+                if (!sEntry) {
+                  sEntry = { navList: [], timestamp: Date.now() };
+                  this.setNavHistoryEntry(sCode, sEntry);
                 }
-                const sEntry = this.navHistoryCache.get(sCode);
                 if (Array.isArray(sEntry.navList) && !sEntry.navList.some(r => r.date === date)) {
                   sEntry.navList.push({ date, nav });
                 }
@@ -2207,14 +2368,14 @@ class AmfiService {
       } finally {
         this.inFlightPortalPromises.delete(key);
       }
-    })();
+    });
 
     this.inFlightPortalPromises.set(key, promise);
     return promise;
   }
 
   /**
-   * Fetch complete historical NAV series from high-speed MFAPI fallback
+   * Fetch complete historical NAV series from high-speed MFAPI fallback (bounded concurrency + 1 fast retry)
    * Endpoint: https://api.mfapi.in/mf/${schemeCode}
    */
   async fetchMfapiNavHistory(schemeCode) {
@@ -2227,75 +2388,108 @@ class AmfiService {
 
     const promise = (async () => {
       try {
-        const url = `https://api.mfapi.in/mf/${code}`;
-        const res = await fetch(url, {
-          headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' },
-          signal: AbortSignal.timeout(12000)
-        });
-        if (!res.ok) {
-          logger.warn(`MFAPI returned HTTP ${res.status} for scheme ${code}`);
-          return [];
-        }
+        return await this.runWithConcurrencySlot('_mfapiActiveCount', '_mfapiQueue', MAX_MFAPI_CONCURRENT, async () => {
+          const url = `https://api.mfapi.in/mf/${code}`;
+          let json = null;
 
-        const json = await res.json();
-        if (!json || !Array.isArray(json.data) || json.data.length === 0) {
-          return [];
-        }
-
-        const navList = [];
-        for (const item of json.data) {
-          const navVal = parseFloat(item.nav);
-          if (!isNaN(navVal) && item.date) {
-            const dObj = parseNavDate(item.date);
-            if (dObj && dObj.getTime() > 0) {
-              navList.push({
-                date: formatAmfiDate(dObj),
-                nav: navVal
+          for (let attempt = 0; attempt < 2; attempt++) {
+            try {
+              const res = await fetch(url, {
+                headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' },
+                signal: AbortSignal.timeout(8000)
               });
+              if (res.status === 404) {
+                this.mfapiNegativeCache.set(code, Date.now());
+                return [];
+              }
+              if (!res.ok) {
+                if (attempt === 0 && (res.status === 429 || res.status >= 500)) {
+                  await new Promise(r => setTimeout(r, 250 + Math.floor(Math.random() * 200)));
+                  continue;
+                }
+                logger.warn(`MFAPI returned HTTP ${res.status} for scheme ${code}`);
+                this.mfapiNegativeCache.set(code, Date.now());
+                return [];
+              }
+
+              json = await res.json();
+              if (!json || !Array.isArray(json.data) || json.data.length === 0) {
+                if (attempt === 0) {
+                  await new Promise(r => setTimeout(r, 250 + Math.floor(Math.random() * 200)));
+                  continue;
+                }
+                this.mfapiNegativeCache.set(code, Date.now());
+                return [];
+              }
+              break;
+            } catch (err) {
+              if (attempt === 0) {
+                await new Promise(r => setTimeout(r, 250 + Math.floor(Math.random() * 200)));
+                continue;
+              }
+              logger.warn(`Failed to fetch NAV history from MFAPI for scheme ${code}: ${err.message}`);
+              this.mfapiNegativeCache.set(code, Date.now());
+              return [];
             }
           }
-        }
 
-        if (navList.length > 0) {
-          navList.sort((a, b) => parseNavDate(b.date).getTime() - parseNavDate(a.date).getTime());
-
-          const existing = this.navHistoryCache.get(code);
-          let mergedList = navList;
-          if (existing && Array.isArray(existing.navList)) {
-            const map = new Map();
-            existing.navList.forEach(r => map.set(r.date, r));
-            navList.forEach(r => map.set(r.date, r));
-            mergedList = Array.from(map.values()).sort((a, b) => parseNavDate(b.date).getTime() - parseNavDate(a.date).getTime());
+          if (!json || !Array.isArray(json.data) || json.data.length === 0) {
+            return [];
           }
 
-          if (mergedList[0]?.date) {
-            const newestDate = mergedList[0].date;
-            if (!this.reportDate || parseNavDate(newestDate).getTime() > parseNavDate(this.reportDate).getTime()) {
-              this.reportDate = newestDate;
+          const navList = [];
+          for (const item of json.data) {
+            const navVal = parseFloat(item.nav);
+            if (!isNaN(navVal) && item.date) {
+              const dObj = parseNavDate(item.date);
+              if (dObj && dObj.getTime() > 0) {
+                navList.push({
+                  date: formatAmfiDate(dObj),
+                  nav: navVal
+                });
+              }
             }
           }
 
-          this.navHistoryCache.set(code, {
-            navList: mergedList,
-            timestamp: Date.now(),
-            isComplete: true
-          });
-          this.scheduleNavCacheSave();
+          if (navList.length > 0) {
+            this.mfapiNegativeCache.delete(code);
+            sortNavListByDateDesc(navList);
 
-          // Invalidate stale computed returns cache for this scheme
-          for (const k of this.computedCache.keys()) {
-            if (k.startsWith(`${code}_`)) {
-              this.computedCache.delete(k);
+            const existing = this.navHistoryCache.get(code);
+            let mergedList = navList;
+            if (existing && Array.isArray(existing.navList) && existing.navList.length > 0) {
+              const map = new Map();
+              existing.navList.forEach(r => map.set(r.date, r));
+              navList.forEach(r => map.set(r.date, r));
+              mergedList = sortNavListByDateDesc(Array.from(map.values()));
             }
-          }
 
-          logger.info(`Successfully fetched and cached ${mergedList.length} historical NAV records for scheme ${code} via MFAPI fallback.`);
-          return mergedList;
-        }
-        return [];
-      } catch (err) {
-        logger.warn(`Failed to fetch NAV history from MFAPI for scheme ${code}: ${err.message}`);
-        return [];
+            if (mergedList[0]?.date) {
+              const newestDate = mergedList[0].date;
+              if (!this.reportDate || parseNavDate(newestDate).getTime() > parseNavDate(this.reportDate).getTime()) {
+                this.reportDate = newestDate;
+              }
+            }
+
+            this.setNavHistoryEntry(code, {
+              navList: mergedList,
+              timestamp: Date.now(),
+              isComplete: true
+            });
+            this.scheduleNavCacheSave();
+
+            // Invalidate stale computed returns cache for this scheme
+            for (const k of this.computedCache.keys()) {
+              if (k.startsWith(`${code}_`)) {
+                this.computedCache.delete(k);
+              }
+            }
+
+            logger.info(`Successfully fetched and cached ${mergedList.length} historical NAV records for scheme ${code} via MFAPI.`);
+            return mergedList;
+          }
+          return [];
+        });
       } finally {
         this.inFlightMfapiPromises.delete(code);
       }
@@ -2308,8 +2502,7 @@ class AmfiService {
   /**
    * Fetch historical NAV records directly from official AMFI portal with automatic MFAPI fallback
    */
-  async fetchOfficialAmfiNavHistory(code, minRequiredDate = null) {
-    const codeStr = String(code);
+  async fetchOfficialAmfiNavHistory(code, minRequiredDate = null, { skipMfapiRetry = false } = {}) {
     const targetDates = [];
     const anchorDate = minRequiredDate || this.reportDate;
     const anchor = parseNavDate(anchorDate);
@@ -2343,7 +2536,7 @@ class AmfiService {
 
     if (missingTargets.length > 0) {
       let hadFailure = false;
-      const windowsToFetch = missingTargets.slice(0, 3);
+      const windowsToFetch = missingTargets.slice(0, 2);
       await Promise.all(windowsToFetch.map(async (tDate) => {
         const sDate = new Date(tDate);
         sDate.setDate(sDate.getDate() - 10);
@@ -2370,26 +2563,26 @@ class AmfiService {
         updatedCache.navList.forEach(r => fetchedMap.set(r.date, r));
       }
 
-      // Verify if all required target dates have been covered
-      const stillMissing = targetDates.some(tDate => {
-        return !Array.from(fetchedMap.values()).some(r => {
-          const rDate = parseNavDate(r.date);
-          const diffDays = Math.abs((rDate - tDate) / (1000 * 60 * 60 * 24));
-          return diffDays <= 7;
+      if (!skipMfapiRetry && !this.isMfapiRecentlyFailed(code)) {
+        const stillMissing = targetDates.some(tDate => {
+          return !Array.from(fetchedMap.values()).some(r => {
+            const rDate = parseNavDate(r.date);
+            const diffDays = Math.abs((rDate - tDate) / (1000 * 60 * 60 * 24));
+            return diffDays <= 7;
+          });
         });
-      });
 
-      // If dates are missing or AMFI timed out, invoke high-speed MFAPI fallback
-      if (stillMissing || hadFailure) {
-        logger.info(`Invoking fast MFAPI fallback for scheme ${code} due to missing dates or AMFI portal timeout...`);
-        const mfapiList = await this.fetchMfapiNavHistory(code);
-        if (mfapiList && mfapiList.length > 0) {
-          return mfapiList;
+        if (stillMissing || hadFailure) {
+          logger.info(`Invoking fast MFAPI fallback for scheme ${code} due to missing dates or AMFI portal timeout...`);
+          const mfapiList = await this.fetchMfapiNavHistory(code);
+          if (mfapiList && mfapiList.length > 0) {
+            return mfapiList;
+          }
         }
       }
     }
 
-    const navList = Array.from(fetchedMap.values()).sort((a, b) => parseNavDate(b.date) - parseNavDate(a.date));
+    const navList = sortNavListByDateDesc(Array.from(fetchedMap.values()));
     if (navList.length > 0) {
       if (navList[0]?.date) {
         const newestDate = navList[0].date;
@@ -2397,7 +2590,7 @@ class AmfiService {
           this.reportDate = newestDate;
         }
       }
-      this.navHistoryCache.set(code, {
+      this.setNavHistoryEntry(code, {
         navList,
         timestamp: Date.now()
       });
@@ -2492,7 +2685,10 @@ class AmfiService {
           return cached.navList;
         }
         const isContinuous = this.isNavListContinuous(cached.navList);
-        if (!requireContinuous || isContinuous) {
+        if (cached.navList.length >= 25 && (!requireContinuous || isContinuous)) {
+          return cached.navList;
+        }
+        if (this.isMfapiRecentlyFailed(code)) {
           return cached.navList;
         }
       } else {
@@ -2501,18 +2697,22 @@ class AmfiService {
     }
 
     // 1. PRIMARY FAST FETCH: MFAPI CDN (returns complete 10-15Y continuous daily history in ~200-500ms)
-    try {
-      const mfapiList = await this.fetchMfapiNavHistory(code);
-      if (mfapiList && mfapiList.length > 0) {
-        return mfapiList;
+    let triedMfapi = false;
+    if (!this.isMfapiRecentlyFailed(code)) {
+      triedMfapi = true;
+      try {
+        const mfapiList = await this.fetchMfapiNavHistory(code);
+        if (mfapiList && mfapiList.length > 0) {
+          return mfapiList;
+        }
+      } catch (mfErr) {
+        logger.warn(`MFAPI fast fetch failed for scheme code ${code}: ${mfErr.message}. Attempting AMFI fallback...`);
       }
-    } catch (mfErr) {
-      logger.warn(`MFAPI fast fetch failed for scheme code ${code}: ${mfErr.message}. Attempting AMFI fallback...`);
     }
 
-    // 2. FALLBACK: Official AMFI portal window fetch (only if MFAPI is down or empty)
+    // 2. FALLBACK: Official AMFI portal window fetch (only if MFAPI is down or empty; skip re-calling MFAPI if just tried)
     try {
-      const list = await this.fetchOfficialAmfiNavHistory(code, minRequiredDate);
+      const list = await this.fetchOfficialAmfiNavHistory(code, minRequiredDate, { skipMfapiRetry: triedMfapi });
       if (list && list.length > 0) {
         return list;
       }
@@ -2542,8 +2742,10 @@ class AmfiService {
         const isMismatch = matchNav && cached.data?.currentNav && Math.abs(Number(cached.data.currentNav) - Number(matchNav)) > 0.05;
         if (!isMismatch) {
           const histEntry = this.navHistoryCache.get(Number(schemeCode));
-          const hasMissingReturns = cached.data?.return5Yr === null || cached.data?.return10Yr === null;
-          if (!hasMissingReturns || !histEntry?.isComplete) {
+          const hasMissingReturns = cached.data?.return1Yr === null || cached.data?.return5Yr === null || cached.data?.return10Yr === null;
+          const allCoreReturnsMissing = cached.data?.return1Yr === null && cached.data?.returnSI === null;
+          // Only trust cached missing returns when full complete history was verified (never serve partial-failure N/As)
+          if ((!hasMissingReturns || histEntry?.isComplete) && !allCoreReturnsMissing) {
             const targetReqDate = parseNavDate(targetAnchorDate);
             const cachedNavDate = parseNavDate(cached.data?.navDate);
             const daysDiff = (targetReqDate && cachedNavDate) ? (targetReqDate.getTime() - cachedNavDate.getTime()) / (1000 * 60 * 60 * 24) : 0;
@@ -2610,8 +2812,8 @@ class AmfiService {
       return resultReturns;
     }
 
-    // Ensure navList is strictly sorted descending by date (newest first)
-    let sortedNavList = [...navList].sort((a, b) => parseNavDate(b.date).getTime() - parseNavDate(a.date).getTime());
+    // Ensure navList is strictly sorted descending by date (newest first) in O(N log N) with single date-parse pass
+    let sortedNavList = sortNavListByDateDesc([...navList]);
 
     // Helper: inserts an anchor NAV ONLY when that date is missing from MFAPI history (never overwrites verified NAVs)
     const mergeMissingAnchorNav = (list) => {
@@ -2647,7 +2849,7 @@ class AmfiService {
       }
 
       if (modified) {
-        list.sort((a, b) => parseNavDate(b.date).getTime() - parseNavDate(a.date).getTime());
+        sortNavListByDateDesc(list);
       }
     };
 
@@ -2659,7 +2861,8 @@ class AmfiService {
       const targetValDate = parseNavDate(asOfDate);
       if (!isNaN(targetValDate.getTime()) && targetValDate.getTime() > 0) {
         // Find latest available NAV on or before target valuation date
-        const found = sortedNavList.find(item => parseNavDate(item.date).getTime() <= targetValDate.getTime());
+        const targetValMs = targetValDate.getTime();
+        const found = sortedNavList.find(item => parseNavDate(item.date).getTime() <= targetValMs);
         if (found) {
           latestObj = found;
         } else {
@@ -2690,7 +2893,7 @@ class AmfiService {
     // Check if deep historical data (5Y, 10Y, SI) is needed and navList is not yet verified complete from inception
     const codeNum = Number(schemeCode);
     const cachedEntry = this.navHistoryCache.get(codeNum);
-    if (!cachedEntry || !cachedEntry.isComplete) {
+    if ((!cachedEntry || !cachedEntry.isComplete) && !this.isMfapiRecentlyFailed(codeNum)) {
       const tenYearsAgo = new Date(latestDate);
       tenYearsAgo.setFullYear(tenYearsAgo.getFullYear() - 10);
       const earliestInList = sortedNavList.length > 0 ? parseNavDate(sortedNavList[sortedNavList.length - 1].date) : null;
@@ -2698,11 +2901,11 @@ class AmfiService {
         try {
           const fullMfapiList = await this.fetchMfapiNavHistory(codeNum);
           if (fullMfapiList && fullMfapiList.length > 0) {
-            sortedNavList = [...fullMfapiList].sort((a, b) => parseNavDate(b.date).getTime() - parseNavDate(a.date).getTime());
+            sortedNavList = sortNavListByDateDesc([...fullMfapiList]);
             mergeMissingAnchorNav(sortedNavList);
             if (asOfDate) {
-              const targetValDate = parseNavDate(asOfDate);
-              const found = sortedNavList.find(item => parseNavDate(item.date).getTime() <= targetValDate.getTime());
+              const targetValMs = parseNavDate(asOfDate).getTime();
+              const found = sortedNavList.find(item => parseNavDate(item.date).getTime() <= targetValMs);
               if (found) {
                 latestObj = found;
                 VT = Number(latestObj.nav);
@@ -2724,6 +2927,9 @@ class AmfiService {
       }
     }
 
+    // Build descending timestamp index once for O(log N) binary-search lookups (identical to Array.find)
+    const tsList = sortedNavList.map(item => parseNavDate(item.date).getTime());
+
     // Yearly formula returns calculated backwards from valuation date
     const periods = [
       { key: 'return1Yr', T: 1 },
@@ -2736,11 +2942,9 @@ class AmfiService {
     periods.forEach(({ key, T }) => {
       const targetDate = new Date(latestDate);
       targetDate.setFullYear(targetDate.getFullYear() - T);
-
-      // Find closest available preceding NAV date
-      const v0Record = sortedNavList.find(item => parseNavDate(item.date).getTime() <= targetDate.getTime());
-      if (v0Record) {
-        const V0 = Number(v0Record.nav);
+      const v0Idx = findNavIndexOnOrBefore(tsList, targetDate.getTime());
+      if (v0Idx >= 0) {
+        const V0 = Number(sortedNavList[v0Idx].nav);
         resultReturns[key] = calculateFormulaReturn(V0, VT, T);
       } else {
         resultReturns[key] = null;
@@ -2769,9 +2973,9 @@ class AmfiService {
     daysList.forEach((D) => {
       const targetDate = new Date(latestDate);
       targetDate.setDate(targetDate.getDate() - D);
-      const v0Record = sortedNavList.find(item => parseNavDate(item.date).getTime() <= targetDate.getTime());
-      if (v0Record) {
-        const V0 = Number(v0Record.nav);
+      const v0Idx = findNavIndexOnOrBefore(tsList, targetDate.getTime());
+      if (v0Idx >= 0) {
+        const V0 = Number(sortedNavList[v0Idx].nav);
         const retVal = calculateDayFormulaReturn(V0, VT, D);
         resultReturns[`return_${D}d`] = retVal;
         resultReturns.dayReturns[D] = retVal;
@@ -2796,8 +3000,10 @@ class AmfiService {
         const diffMs = eDate.getTime() - sDate.getTime();
         const cDays = Math.max(1, Math.round(diffMs / (1000 * 60 * 60 * 24)));
 
-        const vtRecord = sortedNavList.find(item => parseNavDate(item.date).getTime() <= eDate.getTime()) || latestObj;
-        const v0Record = sortedNavList.find(item => parseNavDate(item.date).getTime() <= sDate.getTime());
+        const vtIdx = findNavIndexOnOrBefore(tsList, eDate.getTime());
+        const v0Idx = findNavIndexOnOrBefore(tsList, sDate.getTime());
+        const vtRecord = vtIdx >= 0 ? sortedNavList[vtIdx] : latestObj;
+        const v0Record = v0Idx >= 0 ? sortedNavList[v0Idx] : null;
 
         if (vtRecord && v0Record) {
           const VT_custom = Number(vtRecord.nav);
@@ -2808,9 +3014,11 @@ class AmfiService {
       }
     }
 
-    if (schemeCode && resultReturns.currentNav !== null) {
+    // Only cache when we have meaningful multi-day history (never cache 1-day fallback failures with empty returns)
+    const finalHistEntry = this.navHistoryCache.get(codeNum);
+    if (schemeCode && resultReturns.currentNav !== null && (sortedNavList.length >= 2 || finalHistEntry?.isComplete)) {
       const cacheKey = `${schemeCode}_${isDirect ? 'dir' : 'reg'}_${daysList.join(',')}_${startDate || ''}_${endDate || ''}_${asOfDate || ''}`;
-      this.computedCache.set(cacheKey, { data: resultReturns, timestamp: Date.now() });
+      this.setComputedCacheEntry(cacheKey, { data: resultReturns, timestamp: Date.now() });
     }
 
     return resultReturns;

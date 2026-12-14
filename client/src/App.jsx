@@ -1028,17 +1028,34 @@ export function App() {
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
         
         {error && (
-          <div className="p-6 rounded-2xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-center space-y-3 my-4">
-            <AlertTriangle className="h-10 w-10 text-rose-400 mx-auto" />
-            <h3 className="text-lg font-bold text-white">AMFI Data Unavailable</h3>
-            <p className="text-xs text-rose-200/80 max-w-md mx-auto">{error}</p>
-            <button
-              onClick={() => loadFunds(activeCategory, searchQuery, selectedPlan, page, customDays, startDate, endDate, calculationDate)}
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold shadow-lg transition-all"
-            >
-              <RefreshCw className="h-3.5 w-3.5" /> Retry Fetching AMFI Data
-            </button>
-          </div>
+          funds.length > 0 ? (
+            <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-800 dark:text-amber-300 text-xs shadow-sm">
+              <div className="flex items-center gap-2">
+                <AlertTriangle className="h-4 w-4 text-amber-600 dark:text-amber-400 shrink-0" />
+                <span>
+                  Server temporarily interrupted ({error}). Showing last verified returns below.
+                </span>
+              </div>
+              <button
+                onClick={() => loadFunds(activeCategory, debouncedSearchQuery, selectedPlan, page, customDaysList, startDate, endDate, calculationDate, activeDebtSubCategory, activeHybridSubCategory, sortField, sortOrder)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-[11px] font-semibold transition-all"
+              >
+                <RefreshCw className="h-3 w-3" /> Retry Sync
+              </button>
+            </div>
+          ) : (
+            <div className="p-6 rounded-2xl bg-rose-500/10 border border-rose-500/30 text-rose-700 dark:text-rose-300 text-center space-y-3 my-4">
+              <AlertTriangle className="h-10 w-10 text-rose-500 dark:text-rose-400 mx-auto" />
+              <h3 className="text-lg font-bold text-slate-900 dark:text-white">AMFI Data Unavailable</h3>
+              <p className="text-xs text-rose-600/90 dark:text-rose-200/80 max-w-md mx-auto">{error}</p>
+              <button
+                onClick={() => loadFunds(activeCategory, debouncedSearchQuery, selectedPlan, page, customDaysList, startDate, endDate, calculationDate, activeDebtSubCategory, activeHybridSubCategory, sortField, sortOrder)}
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold shadow-lg transition-all"
+              >
+                <RefreshCw className="h-3.5 w-3.5" /> Retry Fetching AMFI Data
+              </button>
+            </div>
+          )
         )}
 
         {/* MODE 1: SIP CALCULATOR */}

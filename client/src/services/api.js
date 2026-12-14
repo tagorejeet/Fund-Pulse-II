@@ -24,11 +24,11 @@ const getRetryDelayMs = (response, attempt, baseDelayMs) => {
 /**
  * Resilient fetch wrapper with automatic retry for transient proxy/gateway/rate-limit errors (429, 502, 503, 504, 408)
  */
-const fetchWithRetry = async (url, options = {}, retries = 2, delayMs = 600) => {
+const fetchWithRetry = async (url, options = {}, retries = 3, delayMs = 800) => {
   for (let attempt = 0; attempt <= retries; attempt++) {
     try {
       const response = await fetch(url, options);
-      // Retry transient server/gateway or burst rate-limit errors seen during Render cold boot or proxy bursts
+      // Retry transient server/gateway or burst rate-limit errors seen during Render cold boot or proxy restarts
       if ([429, 502, 503, 504, 408].includes(response.status) && attempt < retries && !options?.signal?.aborted) {
         await new Promise(r => setTimeout(r, getRetryDelayMs(response, attempt, delayMs)));
         continue;
